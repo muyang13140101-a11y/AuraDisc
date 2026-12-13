@@ -124,6 +124,8 @@ public static class AtriumGlassSettings
     public static bool AutoCheckUpdates { get; set; } = true;
     public static bool AutoDownloadUpdates { get; set; } = true;
     public static bool IncludePrereleases { get; set; } = true;
+    public static bool IdleAmbientLockEnabled { get; set; } = true;
+    public static int IdleAmbientLockMinutes { get; set; } = 3;
     public static event Action? MotionCoverSettingsChanged;
     public static void NotifyMotionCoverSettingsChanged() => MotionCoverSettingsChanged?.Invoke();
 
@@ -235,6 +237,10 @@ public static class AtriumGlassSettings
                 AutoDownloadUpdates = adu.GetBoolean();
             if (r.TryGetProperty("update_include_prereleases", out var uip) && (uip.ValueKind == JsonValueKind.True || uip.ValueKind == JsonValueKind.False))
                 IncludePrereleases = uip.GetBoolean();
+            if (r.TryGetProperty("idle_ambient_lock_enabled", out var ial) && (ial.ValueKind == JsonValueKind.True || ial.ValueKind == JsonValueKind.False))
+                IdleAmbientLockEnabled = ial.GetBoolean();
+            if (r.TryGetProperty("idle_ambient_lock_minutes", out var iam) && iam.TryGetInt32(out int iamVal))
+                IdleAmbientLockMinutes = Math.Clamp(iamVal, 1, 30);
 
             ApplyLive(mainMat);
             ApplyPlayerCardLive(cardMat);

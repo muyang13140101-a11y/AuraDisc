@@ -22,6 +22,11 @@ sqlite_mcp_server.db
 *.log
 *.tmp
 
+# Internal planning & scratch documents (kept locally, not published to GitHub)
+歌词分享与歌曲分享模板说明.md
+Spotify_CD_Visualizer_Master_Plan.md
+Spotify_CD_Visualizer_Master_Plan.epub
+
 # OS & IDE files
 .DS_Store
 Thumbs.db

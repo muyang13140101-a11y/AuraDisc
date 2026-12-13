@@ -653,106 +653,57 @@ public sealed partial class SettingsDialog : ContentDialog
                     }
                     catch { }
                     RefreshCoverCacheStats();
-
-
-            // App Icon selector (4 official icons + custom image picker)
-            var appIconStatusText = root.FindName("AppIconStatusText") as TextBlock;
-            var iconPresetButtons = new (string Id, string Label, Button? Btn, Image? Img)[]
-            {
-                ("cd",         "流光 CD", root.FindName("BtnIconPresetCd") as Button,         root.FindName("ImgIconPresetCd") as Image),
-                ("cd_case",    "CD 盒子", root.FindName("BtnIconPresetCdCase") as Button,     root.FindName("ImgIconPresetCdCase") as Image),
-                ("gramophone", "留声机",  root.FindName("BtnIconPresetGramophone") as Button, root.FindName("ImgIconPresetGramophone") as Image),
-                ("cassette",   "磁带",    root.FindName("BtnIconPresetCassette") as Button,   root.FindName("ImgIconPresetCassette") as Image),
-            };
-
-            foreach (var item in iconPresetButtons)
-            {
-                if (item.Img != null)
-                {
-                    try
-                    {
-                        string p = AppIconManager.GetPresetPngPath(item.Id);
-                        if (File.Exists(p))
-                        {
-                            item.Img.Source = new BitmapImage(new Uri(p));
-                        }
-                    }
-                    catch { }
-                }
-            }
-
-            void RefreshAppIconSelectionUi()
-            {
-                string activeId = AtriumGlassSettings.AppIconId;
-                foreach (var item in iconPresetButtons)
-                {
-                    if (item.Btn == null) continue;
-                    bool active = string.Equals(activeId, item.Id, StringComparison.OrdinalIgnoreCase);
-                    item.Btn.Background = new SolidColorBrush(active ? Color.FromArgb(0x2E, 0x38, 0xBD, 0xF8) : Color.FromArgb(0x0E, 0xFF, 0xFF, 0xFF));
-                    item.Btn.BorderBrush = new SolidColorBrush(active ? Color.FromArgb(0xCC, 0x7D, 0xD3, 0xFC) : Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF));
-                    item.Btn.BorderThickness = new Thickness(active ? 1.6 : 1.0);
-                }
-
-                if (appIconStatusText != null)
-                {
-                    if (string.Equals(activeId, "custom", StringComparison.OrdinalIgnoreCase))
-                    {
-                        string fileName = string.IsNullOrWhiteSpace(AtriumGlassSettings.CustomAppIconPath)
-                            ? "自定义图标"
-                            : Path.GetFileName(AtriumGlassSettings.CustomAppIconPath);
-                        appIconStatusText.Text = $"当前使用：自定义图标 ({fileName}) · 已实时同步";
-                    }
-                    else
-                    {
-                        var match = iconPresetButtons.FirstOrDefault(x => string.Equals(x.Id, activeId, StringComparison.OrdinalIgnoreCase));
-                        string label = string.IsNullOrEmpty(match.Label) ? "流光 CD" : match.Label;
-                        appIconStatusText.Text = $"当前使用：{label}（实时同步任务栏、托盘与窗口图标）";
-                    }
-                }
-            }
-
-            foreach (var item in iconPresetButtons)
-            {
-                if (item.Btn != null)
-                {
-                    string presetId = item.Id;
-                    item.Btn.Click += (_, _) =>
-                    {
-                        AppIconManager.SelectOfficialPreset(presetId);
-                        RefreshAppIconSelectionUi();
-                    };
-                }
-            }
-
-            if (root.FindName("BtnPickCustomAppIcon") is Button bPickIcon)
-            {
-                bPickIcon.Click += async (_, _) =>
-                {
-                    try
-                    {
-                        var picker = new Windows.Storage.Pickers.FileOpenPicker();
-                        picker.FileTypeFilter.Add(".png");
-                        picker.FileTypeFilter.Add(".ico");
-                        picker.FileTypeFilter.Add(".jpg");
-                        picker.FileTypeFilter.Add(".jpeg");
-                        picker.FileTypeFilter.Add(".webp");
-                        if (Application.Current is App appInst && appInst.MainWindowHandle != IntPtr.Zero)
-                        {
-                            WinRT.Interop.InitializeWithWindow.Initialize(picker, appInst.MainWindowHandle);
-                        }
-                        var file = await picker.PickSingleFileAsync();
-                        if (file != null && !string.IsNullOrWhiteSpace(file.Path))
-                        {
-                            bool ok = await AppIconManager.ImportCustomIconAsync(file.Path);
-                            if (ok) RefreshAppIconSelectionUi();
-                        }
-                    }
-                    catch { }
                 };
             }
-            RefreshAppIconSelectionUi();
+
+            // Idle Ambient Lock & Windows Native .scr Screensaver
+            var idleLockStatusText = root.FindName("IdleLockStatusText") as TextBlock;
+            var btnToggleIdleLock = root.FindName("BtnToggleIdleLock") as Button;
+            var btnCycleIdleMinutes = root.FindName("BtnCycleIdleMinutes") as Button;
+            var btnRegisterScreensaver = root.FindName("BtnRegisterScreensaver") as Button;
+            void RefreshIdleLockUi(string? overrideMsg = null)
+            {
+                bool on = AtriumGlassSettings.IdleAmbientLockEnabled;
+                int mins = AtriumGlassSettings.IdleAmbientLockMinutes;
+                bool scrReg = AmbientScreensaverManager.IsRegisteredAsWindowsScreensaver();
+                if (btnToggleIdleLock != null) btnToggleIdleLock.Content = on ? "已开启" : "已关闭";
+                if (btnCycleIdleMinutes != null) btnCycleIdleMinutes.Content = $"{mins} 分钟";
+                if (btnRegisterScreensaver != null) btnRegisterScreensaver.Content = scrReg ? "屏保已启" : "设为屏保";
+                if (idleLockStatusText != null)
+                {
+                    idleLockStatusText.Text = overrideMsg ??
+                        (on ? $"空闲锁屏动态封面 · {mins} 分钟无操作自动全屏" : "空闲锁屏动态封面 · 已关闭");
+                }
+            }
+            if (btnToggleIdleLock != null)
+            {
+                btnToggleIdleLock.Click += (_, _) =>
+                {
+                    AtriumGlassSettings.IdleAmbientLockEnabled = !AtriumGlassSettings.IdleAmbientLockEnabled;
+                    SaveConfig();
+                    RefreshIdleLockUi();
                 };
             }
+            if (btnCycleIdleMinutes != null)
+            {
+                int[] choices = { 1, 3, 5, 10 };
+                btnCycleIdleMinutes.Click += (_, _) =>
+                {
+                    int curIdx = Array.IndexOf(choices, AtriumGlassSettings.IdleAmbientLockMinutes);
+                    AtriumGlassSettings.IdleAmbientLockMinutes = choices[(curIdx + 1) % choices.Length];
+                    SaveConfig();
+                    RefreshIdleLockUi();
+                };
+            }
+            if (btnRegisterScreensaver != null)
+            {
+                btnRegisterScreensaver.Click += (_, _) =>
+                {
+                    var (_, msg) = AmbientScreensaverManager.RegisterAsWindowsScreensaver(AtriumGlassSettings.IdleAmbientLockMinutes);
+                    RefreshIdleLockUi($"空闲锁屏动态封面 · {msg}");
+                };
+            }
+            RefreshIdleLockUi();
             if (root.FindName("NavBtnCardGlass") is Button nCardGlass) nCardGlass.Click += (_, _) => OpenSubPage("card_glass");
             if (root.FindName("NavBtnIslandGlass") is Button nIslGlass) nIslGlass.Click += (_, _) => OpenSubPage("island_glass");
             if (root.FindName("AtriumMaterialScopeGrid") is Grid scopeGrid)
@@ -1976,6 +1927,8 @@ public sealed partial class SettingsDialog : ContentDialog
             obj["cover_cache_dir"] = AtriumGlassSettings.CoverCacheDir;
             obj["auto_check_updates"] = AtriumGlassSettings.AutoCheckUpdates;
             obj["auto_download_updates"] = AtriumGlassSettings.AutoDownloadUpdates;
+            obj["idle_ambient_lock_enabled"] = AtriumGlassSettings.IdleAmbientLockEnabled;
+            obj["idle_ambient_lock_minutes"] = AtriumGlassSettings.IdleAmbientLockMinutes;
             obj["update_include_prereleases"] = AtriumGlassSettings.IncludePrereleases;
             obj["island_enabled"] = _preservedIslandEnabled;
             obj["island_glass_mode"] = "dxgi_refract";

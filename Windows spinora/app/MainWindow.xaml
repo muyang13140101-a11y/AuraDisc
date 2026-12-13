@@ -7,15 +7,19 @@
         <!-- 1. 全窗口 XAML 动态流光与专辑视觉底层 (100% 处于 XAML DirectComposition 视觉树，供 LiquidGlassWinUI 实时执行 HLSL 折射、色散与高光采样，彻底杜绝 SwapChainPanel 黑底) -->
         <Grid x:Name="AmbientBackdropGrid" IsHitTestVisible="False">
             <Grid.Background>
-                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                    <GradientStop x:Name="AmbientStop1" Color="#FF2448B8" Offset="0.0"/>
-                    <GradientStop x:Name="AmbientStop2" Color="#FF5A2A96" Offset="0.52"/>
-                    <GradientStop x:Name="AmbientStop3" Color="#FF281C54" Offset="1.0"/>
+                <LinearGradientBrush x:Name="AmbientGradientBrush" StartPoint="0,0" EndPoint="1,1">
+                    <GradientStop x:Name="AmbientStop1" Color="#FF1E2430" Offset="0.0"/>
+                    <GradientStop x:Name="AmbientStop2" Color="#FF181D28" Offset="0.52"/>
+                    <GradientStop x:Name="AmbientStop3" Color="#FF121620" Offset="1.0"/>
                 </LinearGradientBrush>
             </Grid.Background>
 
-            <!-- 全屏柔和弥散底图 (仅在 3D 载体模式下极低不透明度辅助氛围；动态封面模式下隐藏，杜绝纹理模糊污染右侧纯动态渐变色背景) -->
-            <Image x:Name="AmbientCoverBackdrop" Stretch="UniformToFill" Opacity="0.16"/>
+            <!-- 全屏严格居中极柔和微质感底图 (仅在 3D 载体模式下极低存在感辅助，无偏移硬切边) -->
+            <Image x:Name="AmbientCoverBackdrop"
+                   Stretch="UniformToFill"
+                   HorizontalAlignment="Center"
+                   VerticalAlignment="Center"
+                   Opacity="0.06"/>
 
             <!-- 动态封面模式专属布局：单层 Win2D 整屏统一画布 (零图层接缝、零竖线、零混合色差) -->
             <Grid x:Name="DynamicCoverHeroGrid" Visibility="Collapsed" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
@@ -91,41 +95,8 @@
                 </Border>
             </Grid>
 
-            <!-- 柔焦流光 Bokeh 光斑球 (动态封面模式下隐藏，避免杂色光斑污染右侧纯镜像背景) -->
-            <Grid x:Name="AmbientBokehOrbsLayer" IsHitTestVisible="False">
-            <Ellipse Width="540" Height="540" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-80,-70,0,0" Opacity="0.42">
-                <Ellipse.Fill>
-                    <RadialGradientBrush>
-                        <GradientStop x:Name="BokehOrbStop1" Color="#8838BDF8" Offset="0.0"/>
-                        <GradientStop Color="#0038BDF8" Offset="1.0"/>
-                    </RadialGradientBrush>
-                </Ellipse.Fill>
-            </Ellipse>
-            <Ellipse Width="580" Height="580" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="-120,0,0,-110" Opacity="0.40">
-                <Ellipse.Fill>
-                    <RadialGradientBrush>
-                        <GradientStop x:Name="BokehOrbStop2" Color="#88A855F7" Offset="0.0"/>
-                        <GradientStop Color="#00A855F7" Offset="1.0"/>
-                    </RadialGradientBrush>
-                </Ellipse.Fill>
-            </Ellipse>
-            <Ellipse Width="160" Height="160" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="-180,0,0,120" Opacity="0.24">
-                <Ellipse.Fill>
-                    <RadialGradientBrush>
-                        <GradientStop Color="#99FBBF24" Offset="0.0"/>
-                        <GradientStop Color="#00FBBF24" Offset="1.0"/>
-                    </RadialGradientBrush>
-                </Ellipse.Fill>
-            </Ellipse>
-            <Ellipse Width="110" Height="110" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="-40,0,0,190" Opacity="0.22">
-                <Ellipse.Fill>
-                    <RadialGradientBrush>
-                        <GradientStop Color="#9938BDF8" Offset="0.0"/>
-                        <GradientStop Color="#0038BDF8" Offset="1.0"/>
-                    </RadialGradientBrush>
-                </Ellipse.Fill>
-            </Ellipse>
-            </Grid>
+            <!-- 已移除硬编码亮色高光 Bokeh 光斑球，保持纯粹克制无高光流体氛围 -->
+            <Grid x:Name="AmbientBokehOrbsLayer" Visibility="Collapsed" IsHitTestVisible="False"/>
         </Grid>
 
         <!-- 1.5 MV 沉浸剧场层 (Mode == 5: 支持网易云/B站原生 MP4 硬件解码+液态玻璃透视 & YouTube 官方高清 WebView2 剧场) -->

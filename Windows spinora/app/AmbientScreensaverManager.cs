@@ -43,6 +43,59 @@ internal static class AmbientScreensaverManager
     [DllImport("user32.dll")]
     private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
 
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SystemParametersInfo(uint uiAction, uint uiParam, IntPtr pvParam, uint fWinIni);
+
+    private const uint SPI_SETSCREENSAVEACTIVE = 0x0011;
+    private const uint SPI_SETSCREENSAVETIMEOUT = 0x000F;
+    private const uint SPIF_UPDATEINIFILE = 0x01;
+    private const uint SPIF_SENDCHANGE = 0x02;
+
+    public static string GetBundledScreensaverPath() =>
+        Path.Combine(AppContext.BaseDirectory, "AuraDiscSaver.scr");
+
+    public static bool IsRegisteredAsWindowsScreensaver()
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Control Panel\Desktop", false);
+            string? cur = key?.GetValue("SCRNSAVE.EXE") as string;
+            string expected = GetBundledScreensaverPath();
+            return !string.IsNullOrWhiteSpace(cur) &&
+                   string.Equals(Path.GetFullPath(cur.Trim('"')), Path.GetFullPath(expected), StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static (bool Ok, string Message) RegisterAsWindowsScreensaver(int timeoutMinutes)
+    {
+        try
+        {
+            string scrPath = GetBundledScreensaverPath();
+            if (!File.Exists(scrPath))
+                return (false, "未找到 AuraDiscSaver.scr 组件");
+
+            int timeoutSec = Math.Clamp(timeoutMinutes, 1, 60) * 60;
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Control Panel\Desktop", writable: true);
+            if (key == null)
+                return (false, "无法访问当前用户屏保注册表");
+
+            key.SetValue("SCRNSAVE.EXE", scrPath, Microsoft.Win32.RegistryValueKind.String);
+            key.SetValue("ScreenSaveActive", "1", Microsoft.Win32.RegistryValueKind.String);
+            key.SetValue("ScreenSaveTimeOut", timeoutSec.ToString(), Microsoft.Win32.RegistryValueKind.String);
+            SystemParametersInfo(SPI_SETSCREENSAVEACTIVE, 1, IntPtr.Zero, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+            SystemParametersInfo(SPI_SETSCREENSAVETIMEOUT, (uint)timeoutSec, IntPtr.Zero, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+            return (true, $"已设为系统屏保 ({timeoutMinutes} 分钟)");
+        }
+        catch (Exception ex)
+        {
+            return (false, $"屏保注册失败：{ex.Message}");
+        }
+    }
+
     public static double GetSystemIdleSeconds()
     {
         var lii = new LASTINPUTINFO { cbSize = (uint)Marshal.SizeOf<LASTINPUTINFO>() };

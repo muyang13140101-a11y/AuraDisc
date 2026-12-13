@@ -457,3 +457,75 @@ internal readonly partial struct PbrMaterialReliefShader(
         return new float4(finalRgb * outA, outA);
     }
 }
+
+/// <summary>
+/// 7. 动态封面右侧奶油级光滑 Oklab 渐变着色器 (彻底消除 1xH 横条纹与 8-bit 色带)
+///    使用 Oklab 感知均匀三锚点余弦插值 + 极微三角抖动 (Triangular Dithering)
+/// </summary>
+[D2DInputCount(0)]
+[D2DRequiresScenePosition]
+[D2DShaderProfile(D2D1ShaderProfile.PixelShader50)]
+[D2DGeneratedPixelShaderDescriptor]
+internal readonly partial struct SmoothOklabBackdropShader(
+    float width,
+    float height,
+    float topL, float topA, float topB,
+    float midL, float midA, float midB,
+    float botL, float botA, float botB) : ID2D1PixelShader
+{
+    private static float LinearToSrgb(float c)
+    {
+        c = Hlsl.Clamp(c, 0.0f, 1.0f);
+        return c <= 0.0031308f ? c * 12.92f : 1.055f * Hlsl.Pow(c, 1.0f / 2.4f) - 0.055f;
+    }
+
+    public float4 Execute()
+    {
+        float2 pos = D2D.GetScenePosition().XY;
+        float u = Hlsl.Clamp(pos.X / Hlsl.Max(width, 1.0f), 0.0f, 1.0f);
+        float v = Hlsl.Clamp(pos.Y / Hlsl.Max(height, 1.0f), 0.0f, 1.0f);
+
+        // Ultra-smooth raised-cosine vertical curve with a whisper of horizontal organic relaxation
+        float vSmooth = Hlsl.Lerp(v, 0.5f, u * 0.14f);
+        float3 topLab = new float3(topL, topA, topB);
+        float3 midLab = new float3(midL, midA, midB);
+        float3 botLab = new float3(botL, botA, botB);
+
+        float3 lab;
+        if (vSmooth < 0.5f)
+        {
+            float t = vSmooth * 2.0f;
+            float s = 0.5f - 0.5f * Hlsl.Cos(3.14159265f * t);
+            lab = Hlsl.Lerp(topLab, midLab, s);
+        }
+        else
+        {
+            float t = (vSmooth - 0.5f) * 2.0f;
+            float s = 0.5f - 0.5f * Hlsl.Cos(3.14159265f * t);
+            lab = Hlsl.Lerp(midLab, botLab, s);
+        }
+
+        // Exact Björn Ottosson Oklab -> Linear sRGB -> sRGB
+        float l_ = lab.X + 0.3963377774f * lab.Y + 0.2158037573f * lab.Z;
+        float m_ = lab.X - 0.1055613458f * lab.Y - 0.0638541728f * lab.Z;
+        float s_ = lab.X - 0.0894841775f * lab.Y - 1.2914855480f * lab.Z;
+
+        float l = l_ * l_ * l_;
+        float m = m_ * m_ * m_;
+        float s3 = s_ * s_ * s_;
+
+        float linR = +4.0767416621f * l - 3.3077115913f * m + 0.2309699292f * s3;
+        float linG = -1.2684380046f * l + 2.6097574011f * m - 0.3413193965f * s3;
+        float linB = -0.0041960863f * l - 0.7034186147f * m + 1.7076147010f * s3;
+
+        // Interleaved gradient noise triangular dithering (+/- 0.5/255) eliminates 8-bit color banding completely
+        float ign1 = Hlsl.Frac(52.9829189f * Hlsl.Frac(0.06711056f * pos.X + 0.00583715f * pos.Y));
+        float ign2 = Hlsl.Frac(52.9829189f * Hlsl.Frac(0.06711056f * (pos.X + 1.0f) + 0.00583715f * (pos.Y + 1.0f)));
+        float dither = (ign1 + ign2 - 1.0f) * (0.55f / 255.0f);
+
+        float r = Hlsl.Saturate(LinearToSrgb(linR) + dither);
+        float g = Hlsl.Saturate(LinearToSrgb(linG) + dither);
+        float b = Hlsl.Saturate(LinearToSrgb(linB) + dither);
+        return new float4(r, g, b, 1.0f);
+    }
+}

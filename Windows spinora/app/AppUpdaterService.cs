@@ -80,8 +80,87 @@ public static class AppUpdaterService
         }
     }
 
-    private static UpdateManager CreateVelopackManager(bool includePrereleases) =>
-        new(new GithubSource($"https://github.com/{RepoOwner}/{RepoName}", null, includePrereleases));
+    private sealed class MirroredVelopackDownloader : IFileDownloader
+    {
+        public async Task<byte[]> DownloadBytes(string url, IDictionary<string, string>? headers = null, double timeout = 30)
+        {
+            Exception? last = null;
+            foreach (string cand in BuildDownloadCandidates(url))
+            {
+                try
+                {
+                    using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(Math.Max(15, timeout)));
+                    using var req = new HttpRequestMessage(HttpMethod.Get, cand);
+                    if (headers != null)
+                        foreach (var kv in headers) req.Headers.TryAddWithoutValidation(kv.Key, kv.Value);
+                    using var resp = await Http.SendAsync(req, cts.Token).ConfigureAwait(false);
+                    resp.EnsureSuccessStatusCode();
+                    return await resp.Content.ReadAsByteArrayAsync(cts.Token).ConfigureAwait(false);
+                }
+                catch (Exception ex) { last = ex; }
+            }
+            throw new IOException($"Velopack 镜像下载失败: {last?.Message}", last);
+        }
+
+        public async Task<string> DownloadString(string url, IDictionary<string, string>? headers = null, double timeout = 30)
+        {
+            byte[] data = await DownloadBytes(url, headers, timeout).ConfigureAwait(false);
+            return Encoding.UTF8.GetString(data);
+        }
+
+        public async Task DownloadFile(string url, string targetFile, Action<int> progress, IDictionary<string, string>? headers = null, double timeout = 30, CancellationToken cancelToken = default)
+        {
+            Exception? last = null;
+            foreach (string cand in BuildDownloadCandidates(url))
+            {
+                try
+                {
+                    using var req = new HttpRequestMessage(HttpMethod.Get, cand);
+                    if (headers != null)
+                        foreach (var kv in headers) req.Headers.TryAddWithoutValidation(kv.Key, kv.Value);
+                    using var resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cancelToken).ConfigureAwait(false);
+                    resp.EnsureSuccessStatusCode();
+
+                    long total = resp.Content.Headers.ContentLength ?? 0;
+                    long downloaded = 0;
+                    int lastPct = -1;
+                    await using var remote = await resp.Content.ReadAsStreamAsync(cancelToken).ConfigureAwait(false);
+                    await using var fs = new FileStream(targetFile, FileMode.Create, FileAccess.Write, FileShare.None, 65536, true);
+                    byte[] buf = new byte[65536];
+                    int read;
+                    while ((read = await remote.ReadAsync(buf, cancelToken).ConfigureAwait(false)) > 0)
+                    {
+                        await fs.WriteAsync(buf.AsMemory(0, read), cancelToken).ConfigureAwait(false);
+                        downloaded += read;
+                        if (total > 0)
+                        {
+                            int pct = (int)Math.Clamp(downloaded * 100L / total, 0, 100);
+                            if (pct != lastPct) { lastPct = pct; progress?.Invoke(pct); }
+                        }
+                    }
+                    progress?.Invoke(100);
+                    return;
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex) { last = ex; }
+            }
+            throw new IOException($"Velopack 差分包镜像下载失败: {last?.Message}", last);
+        }
+    }
+
+    private static UpdateManager CreateVelopackManager(bool includePrereleases, string? releaseTag = null)
+    {
+        if (!string.IsNullOrWhiteSpace(releaseTag))
+        {
+            string baseUrl = $"https://github.com/{RepoOwner}/{RepoName}/releases/download/{releaseTag}/";
+            return new UpdateManager(new SimpleWebSource(baseUrl, new MirroredVelopackDownloader()));
+        }
+        return new UpdateManager(new GithubSource($"https://github.com/{RepoOwner}/{RepoName}", null, includePrereleases, new MirroredVelopackDownloader()));
+    }
+
+    private static bool HasLocalHeavyRuntimeAssets =>
+        File.Exists(Path.Combine(AppContext.BaseDirectory, "Assets", "Tools", "ffmpeg.exe")) &&
+        File.Exists(Path.Combine(AppContext.BaseDirectory, "Assets", "Textures", "Materials", "mat_11_vintage_parchment_nrm.png"));
 
     public static bool IsVelopackInstalled
     {
@@ -208,6 +287,9 @@ public static class AppUpdaterService
         long setupSize = 0;
         string zipName = "", zipUrl = "";
         long zipSize = 0;
+        string corePatchName = "", corePatchUrl = "";
+        long corePatchSize = 0;
+        long deltaSize = 0;
         string shaSumsUrl = "";
 
         if (chosen.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
@@ -222,6 +304,16 @@ public static class AppUpdaterService
                 {
                     shaSumsUrl = dlUrl;
                 }
+                else if (name.EndsWith("-delta.nupkg", StringComparison.OrdinalIgnoreCase))
+                {
+                    deltaSize = size;
+                }
+                else if (name.Equals("AuraDisc_CorePatch_Win64.zip", StringComparison.OrdinalIgnoreCase))
+                {
+                    corePatchName = name;
+                    corePatchUrl = dlUrl;
+                    corePatchSize = size;
+                }
                 else if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
                          (name.Contains("Setup", StringComparison.OrdinalIgnoreCase) || name.Contains("Installer", StringComparison.OrdinalIgnoreCase)))
                 {
@@ -230,7 +322,8 @@ public static class AppUpdaterService
                     setupSize = size;
                 }
                 else if (name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) &&
-                         (name.Contains("Win64", StringComparison.OrdinalIgnoreCase) || name.Contains("win-x64", StringComparison.OrdinalIgnoreCase)))
+                         (name.Contains("Win64", StringComparison.OrdinalIgnoreCase) || name.Contains("win-x64", StringComparison.OrdinalIgnoreCase)) &&
+                         !name.Contains("CorePatch", StringComparison.OrdinalIgnoreCase))
                 {
                     zipName = name;
                     zipUrl = dlUrl;
@@ -239,10 +332,13 @@ public static class AppUpdaterService
             }
         }
 
+        bool useCorePatch = !IsVelopackInstalled && HasLocalHeavyRuntimeAssets && !string.IsNullOrWhiteSpace(corePatchUrl);
         bool preferSetup = IsInstalledMode && !string.IsNullOrWhiteSpace(setupUrl);
-        string selectedName = preferSetup ? setupName : (!string.IsNullOrWhiteSpace(zipUrl) ? zipName : setupName);
-        string selectedUrl = preferSetup ? setupUrl : (!string.IsNullOrWhiteSpace(zipUrl) ? zipUrl : setupUrl);
-        long selectedSize = preferSetup ? setupSize : (!string.IsNullOrWhiteSpace(zipUrl) ? zipSize : setupSize);
+        string selectedName = useCorePatch ? corePatchName : (preferSetup ? setupName : (!string.IsNullOrWhiteSpace(zipUrl) ? zipName : setupName));
+        string selectedUrl = useCorePatch ? corePatchUrl : (preferSetup ? setupUrl : (!string.IsNullOrWhiteSpace(zipUrl) ? zipUrl : setupUrl));
+        long selectedSize = (IsVelopackInstalled && deltaSize > 0)
+            ? deltaSize
+            : (useCorePatch ? corePatchSize : (preferSetup ? setupSize : (!string.IsNullOrWhiteSpace(zipUrl) ? zipSize : setupSize)));
         bool isZip = selectedName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
 
         bool hasUpdate = CompareSemVer(bestVersion, current) > 0 && !string.IsNullOrWhiteSpace(selectedUrl);
@@ -432,8 +528,8 @@ public static class AppUpdaterService
             IsDownloading = true;
             try
             {
-                progress?.Report(new UpdateProgressInfo(0, 0, 0, 0, "正在检索增量差分更新包 (Velopack)..."));
-                var mgr = CreateVelopackManager(release.IsPrerelease || AtriumGlassSettings.IncludePrereleases);
+                progress?.Report(new UpdateProgressInfo(0, 0, 0, 0, "正在通过多镜像检索增量差分包 (Velopack)..."));
+                var mgr = CreateVelopackManager(release.IsPrerelease || AtriumGlassSettings.IncludePrereleases, release.TagName);
                 var veloInfo = await mgr.CheckForUpdatesAsync();
                 if (veloInfo != null)
                 {

@@ -177,13 +177,14 @@ public static class ColorExtractor
         for (int i = 0; i < 36; i++)
         {
             ref var bin = ref bins[i];
-            if (bin.Count < 8) continue;
+            if (bin.Count < 16) continue;
             double avgSat = bin.TotalSat / bin.Count;
             double avgLight = bin.TotalLight / bin.Count;
-            double chromaScore = Math.Pow(avgSat, 1.35);
-            double lightScore = 1.0 - Math.Pow(Math.Abs(avgLight - 0.50), 1.5);
-            double popScore = Math.Pow(bin.Count, 0.55);
-            double score = chromaScore * lightScore * popScore;
+            // Area-dominant perceptual scoring: prevents 1% tiny bright text/logos from hijacking the album's real palette
+            double popScore = Math.Pow(bin.Count, 1.0);
+            double chromaWeight = 0.52 + 0.48 * Math.Min(avgSat, 0.85);
+            double lightScore = 1.0 - Math.Pow(Math.Abs(avgLight - 0.48), 1.6) * 0.65;
+            double score = popScore * chromaWeight * lightScore;
 
             if (score > bestScore)
             {
@@ -199,7 +200,7 @@ public static class ColorExtractor
             }
         }
 
-        bool isMonochromeOrMuted = (totalValidPixels < sampledCount * 0.10) || (overallAvgSat < 0.11) || bestIdx < 0 || bins[bestIdx].Count < 12;
+        bool isMonochromeOrMuted = (totalValidPixels < sampledCount * 0.14) || (overallAvgSat < 0.12) || bestIdx < 0 || bins[bestIdx].Count < 24;
 
         byte vibrantR = avgR, vibrantG = avgG, vibrantB = avgB;
         if (!isMonochromeOrMuted)
@@ -208,19 +209,31 @@ public static class ColorExtractor
             byte binR = (byte)(b.TotalR / b.Count);
             byte binG = (byte)(b.TotalG / b.Count);
             byte binB = (byte)(b.TotalB / b.Count);
-            vibrantR = (byte)Math.Round(binR * 0.88 + avgR * 0.12);
-            vibrantG = (byte)Math.Round(binG * 0.88 + avgG * 0.12);
-            vibrantB = (byte)Math.Round(binB * 0.88 + avgB * 0.12);
+            vibrantR = (byte)Math.Round(binR * 0.72 + avgR * 0.28);
+            vibrantG = (byte)Math.Round(binG * 0.72 + avgG * 0.28);
+            vibrantB = (byte)Math.Round(binB * 0.72 + avgB * 0.28);
+        }
+
+        // True mean RGB of secondary cluster (never LastHue single-pixel random hue!)
+        byte secMeanR = avgR, secMeanG = avgG, secMeanB = avgB;
+        if (!isMonochromeOrMuted && secondIdx >= 0 && bins[secondIdx].Count >= 16)
+        {
+            ref var b2 = ref bins[secondIdx];
+            secMeanR = (byte)(b2.TotalR / b2.Count);
+            secMeanG = (byte)(b2.TotalG / b2.Count);
+            secMeanB = (byte)(b2.TotalB / b2.Count);
         }
 
         var (primaryH, targetSat, primaryL) = PaletteCore.RgbToHsl(vibrantR, vibrantG, vibrantB);
-        double primaryS = isMonochromeOrMuted ? Math.Min(0.10, targetSat * 0.65) : Math.Clamp(targetSat * 1.10, 0.28, 0.88);
-        double deepS = isMonochromeOrMuted ? Math.Min(0.08, targetSat * 0.50) : Math.Clamp(targetSat * 0.95, 0.24, 0.78);
-        double compH = isMonochromeOrMuted ? primaryH : (primaryH + 6.0) % 360.0;
-        double compS = isMonochromeOrMuted ? Math.Min(0.08, targetSat * 0.50) : Math.Clamp(targetSat * 0.85, 0.22, 0.72);
+        var (secRawH, secRawS, secRawL) = PaletteCore.RgbToHsl(secMeanR, secMeanG, secMeanB);
+        // Never artificially over-saturate: keep calm, faithful album colors
+        double primaryS = isMonochromeOrMuted ? Math.Min(0.08, targetSat * 0.60) : Math.Clamp(targetSat * 0.90, 0.12, 0.64);
+        double deepS = isMonochromeOrMuted ? Math.Min(0.06, targetSat * 0.45) : Math.Clamp(targetSat * 0.80, 0.10, 0.56);
+        double compH = (!isMonochromeOrMuted && secondIdx >= 0) ? secRawH : primaryH;
+        double compS = isMonochromeOrMuted ? Math.Min(0.06, targetSat * 0.45) : Math.Clamp(secRawS * 0.82, 0.10, 0.54);
 
-        double secH = (!isMonochromeOrMuted && secondIdx >= 0) ? bins[secondIdx].LastHue : compH;
-        double secS = isMonochromeOrMuted ? deepS : Math.Clamp(primaryS * 0.92, 0.22, 0.80);
+        double secH = compH;
+        double secS = compS;
 
         double lightRatio = sampledCount > 0 ? (double)lightPixelCount / sampledCount : 0.0;
         double nearWhiteRatio = sampledCount > 0 ? (double)nearWhiteCount / sampledCount : 0.0;
@@ -371,15 +384,18 @@ public static class ColorExtractor
             lightestColor = Color.FromArgb(255, 236, 240, 246);
         }
 
+        // True calm ambient stops directly derived from real cover Oklab tones (no fake highlights or neon boosts)
+        double ambTopL = Math.Clamp(primaryL * 0.78, 0.20, 0.42);
+        double ambMidL = Math.Clamp((primaryL + secRawL) * 0.34, 0.16, 0.34);
+        double ambBotL = Math.Clamp(primaryL * 0.48, 0.12, 0.24);
         return new AlbumColorPalette
         {
-            Primary = PaletteCore.HslToRgb(primaryH, primaryS, Math.Clamp(primaryL, 0.36, 0.58)),
-            Secondary = PaletteCore.HslToRgb(secH, secS, 0.22),
-            Accent = PaletteCore.HslToRgb(compH, compS, isMonochromeOrMuted ? 0.52 : 0.66),
-            // 1:1 v3 vibrant -> comp -> deep gradient stops (no arbitrary +38 hue shift!)
-            AmbientTopLeft = PaletteCore.HslToRgb(primaryH, primaryS, isMonochromeOrMuted ? 0.34 : 0.44, 194),
-            AmbientCenter = PaletteCore.HslToRgb(compH, compS, isMonochromeOrMuted ? 0.26 : 0.36, 194),
-            AmbientBottomRight = PaletteCore.HslToRgb(primaryH, deepS, 0.20, 194),
+            Primary = PaletteCore.HslToRgb(primaryH, primaryS, Math.Clamp(primaryL, 0.32, 0.52)),
+            Secondary = PaletteCore.HslToRgb(secH, secS, Math.Clamp(secRawL * 0.6, 0.18, 0.32)),
+            Accent = PaletteCore.HslToRgb(compH, compS, isMonochromeOrMuted ? 0.46 : 0.54),
+            AmbientTopLeft = PaletteCore.HslToRgb(primaryH, primaryS, ambTopL, 255),
+            AmbientCenter = PaletteCore.HslToRgb(compH, compS, ambMidL, 255),
+            AmbientBottomRight = PaletteCore.HslToRgb(primaryH, deepS, ambBotL, 255),
             GlassTint = PaletteCore.HslToRgb(
                 primaryH,
                 isMonochromeOrMuted ? 0.06 : Math.Clamp(targetSat * 0.46, 0.16, 0.38),

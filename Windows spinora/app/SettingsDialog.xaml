@@ -176,6 +176,30 @@
                                         </local:LiquidGlassControl>
                                     </StackPanel>
                                 </Grid>
+
+                                <Border Height="1" Background="#1FFFFFFF" Margin="0,4,0,4"/>
+
+                                <!-- 空闲动态封面锁屏与系统屏保 -->
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock x:Name="IdleLockStatusText" Text="空闲锁屏动态封面 · 已开启" FontSize="12.5" FontWeight="SemiBold" Foreground="White"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <local:LiquidGlassControl DisableAutoSafePadding="True" Padding="0" GlassCornerRadius="12" InsetDipOverride="3">
+                                            <Button x:Name="BtnToggleIdleLock" Content="已开启" Height="28" Padding="10,0" Background="Transparent" BorderThickness="0" Foreground="White" FontSize="11.5" FontWeight="SemiBold"/>
+                                        </local:LiquidGlassControl>
+                                        <local:LiquidGlassControl DisableAutoSafePadding="True" Padding="0" GlassCornerRadius="12" InsetDipOverride="3">
+                                            <Button x:Name="BtnCycleIdleMinutes" Content="3 分钟" Height="28" Padding="9,0" Background="Transparent" BorderThickness="0" Foreground="#E8FFFFFF" FontSize="11.5"/>
+                                        </local:LiquidGlassControl>
+                                        <local:LiquidGlassControl DisableAutoSafePadding="True" Padding="0" GlassCornerRadius="12" InsetDipOverride="3">
+                                            <Button x:Name="BtnRegisterScreensaver" Content="设为屏保" Height="28" Padding="10,0" Background="Transparent" BorderThickness="0" Foreground="#E8FFFFFF" FontSize="11.5"/>
+                                        </local:LiquidGlassControl>
+                                    </StackPanel>
+                                </Grid>
                             </StackPanel>
                         </local:LiquidGlassControl>
 
