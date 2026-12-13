@@ -177,10 +177,10 @@
                                     </StackPanel>
                                 </Grid>
 
-                                <Border Height="1" Background="#1FFFFFFF" Margin="0,4,0,4"/>
+                                <Border Height="1" Background="#1FFFFFFF" Margin="0,4,0,4" Visibility="Collapsed"/>
 
-                                <!-- 空闲动态封面锁屏与系统屏保 -->
-                                <Grid ColumnSpacing="10">
+                                <!-- 空闲动态封面锁屏与系统屏保 (暂屏蔽，留待后续迭代优化) -->
+                                <Grid ColumnSpacing="10" Visibility="Collapsed">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="Auto"/>
@@ -529,6 +529,7 @@
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
                                 </Grid.RowDefinitions>
 
                                 <StackPanel Grid.Row="0" Grid.Column="0" Spacing="6" HorizontalAlignment="Left">
@@ -593,6 +594,28 @@
                                         <Button x:Name="BtnDropLyricActiveAnim" Padding="14,0" Height="36" CornerRadius="18" Background="Transparent" BorderThickness="0" Foreground="White" FontSize="12.5" FontWeight="SemiBold">
                                             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                                 <TextBlock x:Name="TxtDropLyricActiveAnim" Text="微弹放大 (弹性缩放)" VerticalAlignment="Center"/>
+                                                <TextBlock Text="▾" FontSize="10.5" Foreground="#A8FFFFFF" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Button>
+                                    </local:LiquidGlassControl>
+                                </StackPanel>
+
+                                <StackPanel Grid.Row="2" Grid.Column="0" Spacing="6" HorizontalAlignment="Stretch">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <TextBlock Text="歌词字号大小" FontSize="12" FontWeight="SemiBold" Foreground="#CCFFFFFF"/>
+                                        <TextBlock x:Name="TxtLyricFontScale" Text="100%" FontSize="12" FontWeight="Bold" Foreground="#FFFFFFFF"/>
+                                    </StackPanel>
+                                    <Slider x:Name="LyricFontSizeSlider" Minimum="75" Maximum="155" Value="100" StepFrequency="5" Width="220" HorizontalAlignment="Left"/>
+                                </StackPanel>
+
+                                <StackPanel Grid.Row="2" Grid.Column="1" Spacing="6" HorizontalAlignment="Left">
+                                    <TextBlock Text="歌词排列方式" FontSize="12" FontWeight="SemiBold" Foreground="#CCFFFFFF"/>
+                                    <local:LiquidGlassControl x:Name="DropWrapLyricAlign" DisableAutoSafePadding="True" Padding="0" Height="36"
+                                                              HorizontalAlignment="Left" InsetDipOverride="6"
+                                                              GlassCornerRadius="18" BlurAmount="2.0" RefThickness="18" TintOpacity="0.14">
+                                        <Button x:Name="BtnDropLyricAlign" Padding="14,0" Height="36" CornerRadius="18" Background="Transparent" BorderThickness="0" Foreground="White" FontSize="12.5" FontWeight="SemiBold">
+                                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                <TextBlock x:Name="TxtDropLyricAlign" Text="左对齐" VerticalAlignment="Center"/>
                                                 <TextBlock Text="▾" FontSize="10.5" Foreground="#A8FFFFFF" VerticalAlignment="Center"/>
                                             </StackPanel>
                                         </Button>

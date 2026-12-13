@@ -80,7 +80,8 @@ pub fn generate_barcode_pattern(seed_str: &str) -> Vec<(bool, usize)> {
     bars
 }
 
-/// 1:1 port of `createCDBackInlayTexture(track, lyricsQuote)` (`src/cdModel.js` lines 1742-1949)
+/// Dynamic album-adaptive CD back inlay texture (light ivory, cool pearl, rich cover-tinted velvet, or obsidian gold)
+/// with 100% dynamic track/album/artist metadata, catalog number, matrix code, and EAN-13 barcode.
 pub fn create_cd_back_inlay_texture(
     size: usize,
     meta: &CdInlayMetadata,
@@ -92,56 +93,110 @@ pub fn create_cd_back_inlay_texture(
     let scale = size as f32 / 1024.0;
     let s = |v: usize| -> usize { ((v as f32) * scale).round() as usize };
 
-    // 1. Base album art + diagonal palette color wash + radial vignette
+    // Compute deterministic seed from current track + artist + album so every record has unique edition details
+    let seed_str = format!("{}|{}|{}", meta.title, meta.artist, meta.album);
+    let mut hash: u32 = 2166136261u32;
+    for b in seed_str.bytes() {
+        hash ^= b as u32;
+        hash = hash.wrapping_mul(16777619);
+    }
+
+    // Decide rich adaptive theme (4 distinct editorial back-cover themes based on cover palette & luminance!)
+    let cov_luma = (0.299 * vr as f32 + 0.587 * vg as f32 + 0.114 * vb as f32) / 255.0;
+    let cov_max = vr.max(vg).max(vb) as f32;
+    let cov_min = vr.min(vg).min(vb) as f32;
+    let cov_sat = if cov_max > 1.0 { (cov_max - cov_min) / cov_max } else { 0.0 };
+
+    // Theme 0: Warm Ivory Editorial (light), Theme 1: Cool Pearl Gallery (light),
+    // Theme 2: Rich Cover-Tinted Velvet (colored deep), Theme 3: Obsidian Gold (dark monochrome)
+    let theme_mode: u32 = if cov_luma > 0.56 {
+        if vr >= vb { 0 } else { 1 }
+    } else if cov_sat > 0.18 {
+        2
+    } else if (hash & 1) == 0 {
+        0 // Even neutral covers alternate cleanly with Ivory light editorial so backs aren't all black!
+    } else {
+        3
+    };
+    let is_light = theme_mode == 0 || theme_mode == 1;
+
+    let (base_top, base_bot) = match theme_mode {
+        0 => (
+            // Warm Archival Ivory tinted subtly with cover hue
+            [
+                242.0 * 0.88 + vr as f32 * 0.12,
+                236.0 * 0.88 + vg as f32 * 0.12,
+                225.0 * 0.88 + vb as f32 * 0.12,
+            ],
+            [
+                226.0 * 0.84 + mr as f32 * 0.16,
+                218.0 * 0.84 + mg as f32 * 0.16,
+                205.0 * 0.84 + mb as f32 * 0.16,
+            ],
+        ),
+        1 => (
+            // Cool Silver Pearl Gallery
+            [
+                234.0 * 0.86 + vr as f32 * 0.14,
+                240.0 * 0.86 + vg as f32 * 0.14,
+                248.0 * 0.86 + vb as f32 * 0.14,
+            ],
+            [
+                210.0 * 0.82 + mr as f32 * 0.18,
+                220.0 * 0.82 + mg as f32 * 0.18,
+                234.0 * 0.82 + mb as f32 * 0.18,
+            ],
+        ),
+        2 => (
+            // Rich Cover-Tinted Velvet (vividly tinted to album color, NOT generic black!)
+            [
+                (vr as f32 * 0.52 + mr as f32 * 0.48).clamp(28.0, 150.0),
+                (vg as f32 * 0.52 + mg as f32 * 0.48).clamp(28.0, 150.0),
+                (vb as f32 * 0.52 + mb as f32 * 0.48).clamp(32.0, 165.0),
+            ],
+            [
+                (mr as f32 * 0.72 + 12.0).clamp(18.0, 96.0),
+                (mg as f32 * 0.72 + 12.0).clamp(18.0, 96.0),
+                (mb as f32 * 0.72 + 16.0).clamp(22.0, 110.0),
+            ],
+        ),
+        _ => (
+            // Obsidian Gold Collector
+            [28.0 + mr as f32 * 0.16, 30.0 + mg as f32 * 0.16, 36.0 + mb as f32 * 0.16],
+            [14.0, 15.0, 20.0],
+        ),
+    };
+
+    // 1. Base editorial paper / velvet wash + subtle album art ghosting
     for y in 0..size {
         let ny = y as f32 / size as f32;
         for x in 0..size {
             let nx = x as f32 / size as f32;
             let idx = (y * size + x) * 4;
 
-            let mut br = 12.0f32;
-            let mut bg = 14.0f32;
-            let mut bb = 20.0f32;
+            let diag = (nx * 0.45 + ny * 0.55).clamp(0.0, 1.0);
+            let mut r = base_top[0] * (1.0 - diag) + base_bot[0] * diag;
+            let mut g = base_top[1] * (1.0 - diag) + base_bot[1] * diag;
+            let mut b = base_top[2] * (1.0 - diag) + base_bot[2] * diag;
 
             if let Some((cov, cw, ch)) = cover_rgba {
                 if cw > 0 && ch > 0 && cov.len() >= (cw * ch * 4) as usize {
                     let sx = ((nx * cw as f32) as u32).min(cw - 1);
                     let sy = ((ny * ch as f32) as u32).min(ch - 1);
                     let c_idx = ((sy * cw + sx) * 4) as usize;
-                    br = br * 0.58 + cov[c_idx] as f32 * 0.42;
-                    bg = bg * 0.58 + cov[c_idx + 1] as f32 * 0.42;
-                    bb = bb * 0.58 + cov[c_idx + 2] as f32 * 0.42;
+                    let art_mix = if is_light { 0.14 } else { 0.24 };
+                    r = r * (1.0 - art_mix) + cov[c_idx] as f32 * art_mix;
+                    g = g * (1.0 - art_mix) + cov[c_idx + 1] as f32 * art_mix;
+                    b = b * (1.0 - art_mix) + cov[c_idx + 2] as f32 * art_mix;
                 }
             }
 
-            let diag = (nx + ny) * 0.5;
-            let (wr, wg, wb, wa) = if diag < 0.5 {
-                let t = diag * 2.0;
-                (
-                    vr as f32 * (1.0 - t) + mr as f32 * t,
-                    vg as f32 * (1.0 - t) + mg as f32 * t,
-                    vb as f32 * (1.0 - t) + mb as f32 * t,
-                    0.52 * (1.0 - t) + 0.80 * t,
-                )
-            } else {
-                let t = (diag - 0.5) * 2.0;
-                (
-                    mr as f32 * (1.0 - t) + 8.0 * t,
-                    mg as f32 * (1.0 - t) + 10.0 * t,
-                    mb as f32 * (1.0 - t) + 15.0 * t,
-                    0.80 * (1.0 - t) + 0.92 * t,
-                )
-            };
-
-            let mut r = br * (1.0 - wa) + wr * wa;
-            let mut g = bg * (1.0 - wa) + wg * wa;
-            let mut b = bb * (1.0 - wa) + wb * wa;
-
-            let dist = ((nx - 0.5).powi(2) + (ny - 0.45).powi(2)).sqrt();
-            let vig = ((dist - 0.18) / 0.52).clamp(0.0, 1.0) * 0.70;
-            r = r * (1.0 - vig) + 6.0 * vig;
-            g = g * (1.0 - vig) + 8.0 * vig;
-            b = b * (1.0 - vig) + 12.0 * vig;
+            let dist = ((nx - 0.5).powi(2) + (ny - 0.48).powi(2)).sqrt();
+            let vig = ((dist - 0.24) / 0.58).clamp(0.0, 1.0) * (if is_light { 0.14 } else { 0.34 });
+            let vig_target = if is_light { 165.0 } else { 8.0 };
+            r = r * (1.0 - vig) + vig_target * vig;
+            g = g * (1.0 - vig) + vig_target * vig;
+            b = b * (1.0 - vig) + vig_target * vig;
 
             canvas[idx] = r.clamp(0.0, 255.0) as u8;
             canvas[idx + 1] = g.clamp(0.0, 255.0) as u8;
@@ -150,75 +205,104 @@ pub fn create_cd_back_inlay_texture(
         }
     }
 
-    // 2. Left & right spine ribbons (spineW = 56px at 1024) + top accent bar
+    // Contrast-safe ink palette matched to light vs dark theme
+    let ink_primary: [u8; 4] = if is_light { [24, 26, 34, 248] } else { [248, 250, 255, 248] };
+    let ink_secondary: [u8; 4] = if is_light { [64, 70, 84, 218] } else { [214, 224, 240, 216] };
+    let ink_muted: [u8; 4] = if is_light { [98, 104, 118, 185] } else { [180, 192, 214, 170] };
+    let ink_accent: [u8; 4] = if is_light {
+        [
+            ((vr as f32) * 0.55).clamp(24.0, 155.0) as u8,
+            ((vg as f32) * 0.55).clamp(24.0, 145.0) as u8,
+            ((vb as f32) * 0.55).clamp(28.0, 165.0) as u8,
+            240,
+        ]
+    } else {
+        [
+            ((vr as f32) * 0.65 + 90.0).clamp(130.0, 255.0) as u8,
+            ((vg as f32) * 0.65 + 90.0).clamp(130.0, 255.0) as u8,
+            ((vb as f32) * 0.65 + 90.0).clamp(130.0, 255.0) as u8,
+            242,
+        ]
+    };
+    let line_col: [u8; 4] = if is_light { [30, 34, 46, 52] } else { [255, 255, 255, 58] };
+    let spine_shade: [u8; 4] = if is_light { [32, 36, 48, 34] } else { [0, 0, 0, 96] };
+
+    // 2. Left & right spine ribbons + top accent bar
     let spine_w = s(56).max(8);
-    fill_rect_alpha(&mut canvas, size, 0, 0, spine_w, size, [0, 0, 0, 118]);
-    fill_rect_alpha(&mut canvas, size, size - spine_w, 0, spine_w, size, [0, 0, 0, 118]);
-    fill_rect_alpha(&mut canvas, size, spine_w, 0, s(2).max(1), size, [255, 255, 255, 50]);
-    fill_rect_alpha(&mut canvas, size, size - spine_w, 0, s(2).max(1), size, [255, 255, 255, 50]);
-    fill_rect_alpha(&mut canvas, size, spine_w, 0, size - spine_w * 2, s(6).max(2), [vr, vg, vb, 255]);
+    fill_rect_alpha(&mut canvas, size, 0, 0, spine_w, size, spine_shade);
+    fill_rect_alpha(&mut canvas, size, size - spine_w, 0, spine_w, size, spine_shade);
+    fill_rect_alpha(&mut canvas, size, spine_w, 0, s(2).max(1), size, line_col);
+    fill_rect_alpha(&mut canvas, size, size - spine_w, 0, s(2).max(1), size, line_col);
+    fill_rect_alpha(&mut canvas, size, spine_w, 0, size - spine_w * 2, s(6).max(2), ink_accent);
 
-    // 3. Top COMPACT DISC badge & Gold HI-RES AUDIO badge
-    stroke_rect_alpha(&mut canvas, size, s(96), s(62), s(204), s(66), s(2).max(1), [255, 255, 255, 130]);
-    draw_bitmap_text(&mut canvas, size, s(112), s(74), "COMPACT DISC", s(2).max(1), [245, 248, 255, 235]);
-    draw_bitmap_text(&mut canvas, size, s(112), s(100), "DIGITAL AUDIO", s(2).max(1), [200, 210, 230, 190]);
+    // 3. Top Dynamic Edition & Format Badges
+    let edition_tags = [
+        ("LIMITED PRESSING", "STEREO EDITION"),
+        ("ARCHIVAL MASTER", "DIRECT TRANSFER"),
+        ("STUDIO EDITION", "LOSSLESS AUDIO"),
+        ("COLLECTOR DISC", "DIGITAL MASTER"),
+    ];
+    let (badge_l1, badge_l2) = edition_tags[(hash as usize) % edition_tags.len()];
+    stroke_rect_alpha(&mut canvas, size, s(96), s(62), s(232), s(66), s(2).max(1), ink_muted);
+    draw_bitmap_text(&mut canvas, size, s(112), s(74), badge_l1, s(2).max(1), ink_primary);
+    draw_bitmap_text(&mut canvas, size, s(112), s(100), badge_l2, s(2).max(1), ink_secondary);
 
-    fill_rect_alpha(&mut canvas, size, s(764), s(62), s(164), s(66), [212, 175, 55, 44]);
-    stroke_rect_alpha(&mut canvas, size, s(764), s(62), s(164), s(66), s(2).max(1), [238, 205, 102, 200]);
-    draw_bitmap_text(&mut canvas, size, s(780), s(74), "HI-RES AUDIO", s(2).max(1), [248, 224, 142, 245]);
-    draw_bitmap_text(&mut canvas, size, s(780), s(100), "96KHZ / 24BIT", s(2).max(1), [238, 205, 102, 210]);
+    let cat_num = format!("AD-{:02}-{:04}", (hash % 89) + 10, (hash >> 8) % 9000 + 1000);
+    let badge_r_fill = if is_light { [ink_accent[0], ink_accent[1], ink_accent[2], 26] } else { [212, 175, 55, 42] };
+    let badge_r_stroke = if is_light { ink_accent } else { [238, 205, 102, 200] };
+    let badge_r_text = if is_light { ink_accent } else { [248, 224, 142, 245] };
+    fill_rect_alpha(&mut canvas, size, s(744), s(62), s(184), s(66), badge_r_fill);
+    stroke_rect_alpha(&mut canvas, size, s(744), s(62), s(184), s(66), s(2).max(1), badge_r_stroke);
+    draw_bitmap_text(&mut canvas, size, s(760), s(74), "CATALOG NO.", s(2).max(1), badge_r_text);
+    draw_bitmap_text(&mut canvas, size, s(760), s(100), &cat_num, s(2).max(1), badge_r_text);
 
-    // 4. Header: AUDIOPHILE ARCHIVAL SERIES + Track/Album Title + Artist
-    draw_bitmap_text(&mut canvas, size, s(96), s(162), "SPINORA AUDIOPHILE ARCHIVAL SERIES", s(2).max(1), [vr, vg, vb, 235]);
-    let clean_title = ascii_fallback(&meta.title, "SPINORA EDITION").to_uppercase();
-    let clean_artist = ascii_fallback(&meta.artist, "MASTER ARTIST").to_uppercase();
-    draw_bitmap_text(&mut canvas, size, s(96), s(204), &clean_title, s(4).max(2), [255, 255, 255, 250]);
-    draw_bitmap_text(&mut canvas, size, s(96), s(268), &clean_artist, s(3).max(1), [215, 224, 242, 215]);
+    // 4. Header: Dynamic Album Name + Track Title + Artist
+    let clean_album = ascii_fallback(&meta.album, "AURADISC EDITION").to_uppercase();
+    let clean_title = ascii_fallback(&meta.title, "UNTITLED TRACK").to_uppercase();
+    let clean_artist = ascii_fallback(&meta.artist, "FEATURED ARTIST").to_uppercase();
+    let album_header = format!("ALBUM // {}", clean_album);
+    draw_bitmap_text(&mut canvas, size, s(96), s(162), &album_header, s(2).max(1), ink_accent);
+    draw_bitmap_text(&mut canvas, size, s(96), s(204), &clean_title, s(4).max(2), ink_primary);
+    draw_bitmap_text(&mut canvas, size, s(96), s(268), &clean_artist, s(3).max(1), ink_secondary);
 
     // 5. Divider lines (y = 338 & y = 755)
-    fill_rect_alpha(&mut canvas, size, s(96), s(338), size - s(192), s(2).max(1), [255, 255, 255, 58]);
-    fill_rect_alpha(&mut canvas, size, s(96), s(755), size - s(192), s(2).max(1), [255, 255, 255, 48]);
+    fill_rect_alpha(&mut canvas, size, s(96), s(338), size - s(192), s(2).max(1), line_col);
+    fill_rect_alpha(&mut canvas, size, s(96), s(755), size - s(192), s(2).max(1), line_col);
 
-    // 6. Center Acoustic Concentric Rings + Crosshair + Lyrics Quote Box
+    // 6. Center Acoustic Concentric Rings + Dynamic Lyrics / Track Info
     let cx = size as f32 * 0.5;
     let cy = s(540) as f32;
     for &r in &[165.0f32, 130.0, 95.0] {
-        stroke_circle_alpha(&mut canvas, size, cx, cy, r * scale, (1.5 * scale).max(1.0), [255, 255, 255, 32]);
+        stroke_circle_alpha(&mut canvas, size, cx, cy, r * scale, (1.5 * scale).max(1.0), line_col);
     }
-    fill_rect_alpha(&mut canvas, size, s(512 - 24), s(540), s(48), s(2).max(1), [vr, vg, vb, 160]);
-    fill_rect_alpha(&mut canvas, size, s(512), s(540 - 24), s(2).max(1), s(48), [vr, vg, vb, 160]);
+    fill_rect_alpha(&mut canvas, size, s(512 - 24), s(540), s(48), s(2).max(1), ink_accent);
+    fill_rect_alpha(&mut canvas, size, s(512), s(540 - 24), s(2).max(1), s(48), ink_accent);
 
-    let q1 = ascii_fallback(&meta.lyrics_line1, "IMMERSIVE 3D ACOUSTIC EXPERIENCE").to_uppercase();
-    let q2 = ascii_fallback(&meta.lyrics_line2, "HIGH FIDELITY OPTICAL STREAM").to_uppercase();
-    draw_bitmap_text_centered(&mut canvas, size, s(512), s(492), &format!("\"{}\"", q1), s(2).max(1), [245, 248, 255, 230]);
-    draw_bitmap_text_centered(&mut canvas, size, s(512), s(532), &q2, s(2).max(1), [210, 220, 240, 200]);
-    draw_bitmap_text_centered(
-        &mut canvas,
-        size,
-        s(512),
-        s(672),
-        "DISC FORMAT: CD-DA  *  SAMPLING: 44.1KHZ / 16-BIT PCM",
-        s(2).max(1),
-        [185, 195, 215, 155],
-    );
-    draw_bitmap_text_centered(
-        &mut canvas,
-        size,
-        s(512),
-        s(704),
-        "MATRIX CODE: S3D-2026-JP-00192  *  MASTERED FOR HIGH DYNAMIC RANGE",
-        s(2).max(1),
-        [175, 185, 205, 140],
-    );
+    let q1 = ascii_fallback(&meta.lyrics_line1, &clean_title).to_uppercase();
+    let q2 = ascii_fallback(&meta.lyrics_line2, &clean_album).to_uppercase();
+    draw_bitmap_text_centered(&mut canvas, size, s(512), s(486), &format!("\"{}\"", q1), s(2).max(1), ink_primary);
+    draw_bitmap_text_centered(&mut canvas, size, s(512), s(528), &q2, s(2).max(1), ink_secondary);
 
-    // 7. Bottom Left Copyright & Technical Badges + Bottom Right EAN-13 Barcode
-    draw_bitmap_text(&mut canvas, size, s(96), s(790), "(P) & (C) 2026 SPINORA AUDIO LABS.", s(2).max(1), [220, 228, 242, 185]);
-    draw_bitmap_text(&mut canvas, size, s(96), s(822), "ALL RIGHTS RESERVED. MADE IN STEREO.", s(2).max(1), [195, 205, 220, 155]);
-    draw_bitmap_text(&mut canvas, size, s(96), s(874), "[ DOLBY ATMOS ]  [ DSD DIRECT ]  [ 3D NATIVE ]", s(2).max(1), [vr, vg, vb, 225]);
+    let matrix_line = format!("MATRIX: {} * PRESSING #{:03}", cat_num, (hash >> 16) % 900 + 100);
+    let spec_line = format!("ARTIST: {} * ALBUM: {}", clean_artist, clean_album);
+    draw_bitmap_text_centered(&mut canvas, size, s(512), s(668), &spec_line, s(2).max(1), ink_secondary);
+    draw_bitmap_text_centered(&mut canvas, size, s(512), s(702), &matrix_line, s(2).max(1), ink_muted);
+
+    // 7. Bottom Left Dynamic Copyright & Press Badges + Bottom Right Unique EAN-13 Barcode
+    let copy_line = format!("(P) & (C) {} / AURADISC", clean_artist);
+    draw_bitmap_text(&mut canvas, size, s(96), s(790), &copy_line, s(2).max(1), ink_secondary);
+    draw_bitmap_text(&mut canvas, size, s(96), s(822), &format!("EDITION {} * ALL RIGHTS RESERVED.", cat_num), s(2).max(1), ink_muted);
+    let theme_badge = match theme_mode {
+        0 => "[ IVORY ARCHIVE ]  [ HI-RES ]  [ 3D DISC ]",
+        1 => "[ PEARL GALLERY ]  [ HI-RES ]  [ 3D DISC ]",
+        2 => "[ VELVET EDITION ]  [ HI-RES ]  [ 3D DISC ]",
+        _ => "[ OBSIDIAN GOLD ]  [ HI-RES ]  [ 3D DISC ]",
+    };
+    draw_bitmap_text(&mut canvas, size, s(96), s(874), theme_badge, s(2).max(1), ink_accent);
 
     let (bx, by, bw, bh) = (s(688), s(782), s(240), s(128));
-    fill_rect_alpha(&mut canvas, size, bx, by, bw, bh, [246, 247, 251, 248]);
-    let bars = generate_barcode_pattern(&format!("{}-{}", meta.title, meta.artist));
+    fill_rect_alpha(&mut canvas, size, bx, by, bw, bh, [248, 249, 252, 248]);
+    let bars = generate_barcode_pattern(&seed_str);
     let mut cur_x = bx + s(18);
     let max_bar_x = bx + bw - s(18);
     let unit_w = s(2).max(1);
@@ -232,7 +316,13 @@ pub fn create_cd_back_inlay_texture(
         }
         cur_x += bar_w;
     }
-    draw_bitmap_text_centered(&mut canvas, size, bx + bw / 2, by + bh - s(22), "4 988002 202694", s(2).max(1), [20, 22, 28, 240]);
+    let ean_str = format!(
+        "{} {:06} {:06}",
+        (hash % 9) + 1,
+        (hash.wrapping_mul(2654435761) >> 10) % 1_000_000,
+        (hash.wrapping_mul(1597334677) >> 10) % 1_000_000
+    );
+    draw_bitmap_text_centered(&mut canvas, size, bx + bw / 2, by + bh - s(22), &ean_str, s(2).max(1), [20, 22, 28, 240]);
 
     canvas
 }

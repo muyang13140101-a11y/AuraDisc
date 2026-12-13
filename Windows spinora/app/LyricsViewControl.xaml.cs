@@ -1,4 +1,7 @@
+using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Effects;
+using Microsoft.Graphics.Canvas.Text;
+using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Text;
@@ -34,8 +37,9 @@ public sealed partial class LyricsViewControl : UserControl
         public TextBlock PronBlock { get; init; } = null!;
         public TextBlock TransBlock { get; init; } = null!;
         public Border BlurOverlay { get; init; } = null!;
+        public Image? GlyphHdrImage { get; set; }
+        public CanvasImageSource? GlyphHdrSource { get; set; }
         public CompositionPropertySet? BlurProps { get; set; }
-        public DropShadow? HdrGlowShadow { get; set; }
         public long TargetMs { get; set; }
     }
 
@@ -47,6 +51,9 @@ public sealed partial class LyricsViewControl : UserControl
     private string _currentTrackKey = string.Empty;
     private bool _manualScrollPaused;
     private double _responsiveScale = 1.0;
+    private double _userFontSizeScale = 1.0;
+    private string _textAlignmentMode = "left";
+    private long _lastGlyphGlowTick;
 
     private string _fontFamilyName = "Microsoft YaHei UI";
     private string _latinFontName = "Segoe UI Variable Display";
@@ -171,7 +178,27 @@ public sealed partial class LyricsViewControl : UserControl
             };
 
             var textStack = new StackPanel { Spacing = 0 };
-            textStack.Children.Add(tb);
+            Image? glyphHdrImg = null;
+            if (offset == 0)
+            {
+                var mainHost = new Grid();
+                mainHost.Children.Add(tb);
+                glyphHdrImg = new Image
+                {
+                    Stretch = Stretch.None,
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    VerticalAlignment = VerticalAlignment.Top,
+                    Margin = new Thickness(-20, -18, -20, -18),
+                    IsHitTestVisible = false,
+                    Visibility = Visibility.Collapsed,
+                };
+                mainHost.Children.Add(glyphHdrImg);
+                textStack.Children.Add(mainHost);
+            }
+            else
+            {
+                textStack.Children.Add(tb);
+            }
             textStack.Children.Add(pronTb);
             textStack.Children.Add(transTb);
 
@@ -182,6 +209,7 @@ public sealed partial class LyricsViewControl : UserControl
             {
                 IsHitTestVisible = false,
                 Background = new SolidColorBrush(Colors.Transparent),
+                Visibility = offset == 0 ? Visibility.Collapsed : Visibility.Visible,
             };
             rowGrid.Children.Add(blurOverlay);
 
@@ -198,6 +226,11 @@ public sealed partial class LyricsViewControl : UserControl
                 Opacity = 0,
                 IsHitTestVisible = false,
             };
+            // Ensure WinUI Button hover/pressed/focused visual states NEVER draw a faint pill box behind lyric text!
+            btn.Resources["ButtonBackgroundPointerOver"] = new SolidColorBrush(Colors.Transparent);
+            btn.Resources["ButtonBackgroundPressed"] = new SolidColorBrush(Colors.Transparent);
+            btn.Resources["ButtonBorderBrushPointerOver"] = new SolidColorBrush(Colors.Transparent);
+            btn.Resources["ButtonBorderBrushPressed"] = new SolidColorBrush(Colors.Transparent);
 
             var slot = new LyricSlot
             {
@@ -207,8 +240,14 @@ public sealed partial class LyricsViewControl : UserControl
                 PronBlock = pronTb,
                 TransBlock = transTb,
                 BlurOverlay = blurOverlay,
+                GlyphHdrImage = glyphHdrImg,
             };
-            AttachBlurVisual(slot, blurOverlay);
+            // CRITICAL: NEVER attach CompositionBackdropBrush blur surface to active slot (offset == 0),
+            // otherwise DirectComposition draws a faint rectangular box behind the active lyric line on dark covers!
+            if (offset != 0)
+            {
+                AttachBlurVisual(slot, blurOverlay);
+            }
 
             btn.Click += (_, _) =>
             {
@@ -469,6 +508,50 @@ public sealed partial class LyricsViewControl : UserControl
         }
     }
 
+    public void ApplyLayoutOptions(double fontSizeScale, string textAlignmentMode)
+    {
+        _userFontSizeScale = Math.Clamp(fontSizeScale, 0.75, 1.55);
+        _textAlignmentMode = string.IsNullOrWhiteSpace(textAlignmentMode) ? "left" : textAlignmentMode.Trim().ToLowerInvariant();
+        ApplyAlignmentToAllSlots();
+        if (_lines.Count > 0)
+        {
+            int center = _manualScrollPaused ? _viewCenterIndex : _activeIndex;
+            RenderFixedWindow(Math.Max(0, center), stepDirection: 0);
+        }
+    }
+
+    private TextAlignment ResolveTextAlignment() => _textAlignmentMode switch
+    {
+        "center" => TextAlignment.Center,
+        "right" => TextAlignment.Right,
+        "justify" => TextAlignment.Justify,
+        _ => TextAlignment.Left,
+    };
+
+    private HorizontalAlignment ResolveHorizontalContentAlignment() => _textAlignmentMode switch
+    {
+        "center" => HorizontalAlignment.Center,
+        "right" => HorizontalAlignment.Right,
+        _ => HorizontalAlignment.Left,
+    };
+
+    private void ApplyAlignmentToAllSlots()
+    {
+        var ta = ResolveTextAlignment();
+        var ha = ResolveHorizontalContentAlignment();
+        foreach (var slot in _slots)
+        {
+            slot.Block.TextAlignment = ta;
+            slot.PronBlock.TextAlignment = ta;
+            slot.TransBlock.TextAlignment = ta;
+            slot.Button.HorizontalContentAlignment = _textAlignmentMode == "justify" ? HorizontalAlignment.Stretch : ha;
+            if (slot.GlyphHdrImage != null)
+            {
+                slot.GlyphHdrImage.HorizontalAlignment = ha;
+            }
+        }
+    }
+
     public void ApplyDisplayOptions(
         bool showTranslation,
         bool showPronunciation,
@@ -493,16 +576,17 @@ public sealed partial class LyricsViewControl : UserControl
 
     private bool ShouldShowPronunciation(LyricLine line)
     {
-        if (!_showPronunciation || string.IsNullOrWhiteSpace(line.Pronunciation))
+        if (string.IsNullOrWhiteSpace(line.Pronunciation))
             return false;
 
         return line.PronLang switch
         {
+            // English IPA, Mandarin Pinyin, and Cantonese Jyutping work independently of the foreign-language romaji switch!
             "en" => _pronEnglish,
             "zh" => _pronMandarin,
             "yue" => _pronCantonese,
             "other" => false,
-            _ => true,
+            _ => _showPronunciation,
         };
     }
 
@@ -556,6 +640,14 @@ public sealed partial class LyricsViewControl : UserControl
         void RefreshCurrentView()
         {
             SaveDisplayOptionsToConfig();
+            bool anyPronRequested = _showPronunciation || _pronEnglish || _pronMandarin || _pronCantonese;
+            bool missingPronData = anyPronRequested && _lines.Count > 0 && _lines.All(l => string.IsNullOrWhiteSpace(l.Pronunciation));
+            if (missingPronData && !string.IsNullOrWhiteSpace(_lastTitle))
+            {
+                _currentTrackKey = string.Empty;
+                LoadForTrack(_lastTitle, _lastArtist, _lastConvertToSimplified, _lastAlbum, _lastDurationMs);
+                return;
+            }
             if (_lines.Count > 0)
             {
                 int center = _manualScrollPaused ? _viewCenterIndex : _activeIndex;
@@ -716,7 +808,24 @@ public sealed partial class LyricsViewControl : UserControl
             }
         }
         if (nextIdx < 0) nextIdx = 0;
-        if (nextIdx == _activeIndex) return;
+        if (nextIdx == _activeIndex)
+        {
+            // Smooth ~20fps per-character HDR luminance sweep across the active lyric line
+            if (!_manualScrollPaused && _activeIndex >= 0 && _activeIndex < _lines.Count)
+            {
+                long nowTick = System.Diagnostics.Stopwatch.GetTimestamp();
+                if ((nowTick - _lastGlyphGlowTick) * 1000.0 / System.Diagnostics.Stopwatch.Frequency >= 48.0)
+                {
+                    _lastGlyphGlowTick = nowTick;
+                    var centerSlot = _slots.FirstOrDefault(s => s.Offset == 0);
+                    if (centerSlot != null && !string.IsNullOrWhiteSpace(centerSlot.Block.Text))
+                    {
+                        RenderPerGlyphHdrGlow(centerSlot, ResolveActiveColor());
+                    }
+                }
+            }
+            return;
+        }
 
         int dir = _activeIndex >= 0 ? Math.Sign(nextIdx - _activeIndex) : 1;
         _activeIndex = nextIdx;
@@ -918,7 +1027,7 @@ public sealed partial class LyricsViewControl : UserControl
             weight = FontWeights.Normal;
         }
 
-        double scaledMain = Math.Round(fontSize * _responsiveScale, 1);
+        double scaledMain = Math.Round(fontSize * _responsiveScale * _userFontSizeScale, 1);
         var mainColor = dist == 0 ? ResolveActiveColor() : ResolveInactiveColor();
         slot.Block.FontSize = scaledMain;
         slot.Block.FontWeight = weight;
@@ -930,35 +1039,21 @@ public sealed partial class LyricsViewControl : UserControl
         slot.TransBlock.FontSize = Math.Round(scaledMain * 0.68, 1);
         slot.TransBlock.Foreground = new SolidColorBrush(Color.FromArgb(dist == 0 ? (byte)232 : (byte)195, mainColor.R, mainColor.G, mainColor.B));
 
-        // HDR Optical Luminance Halo on the active lyric line (masked to exact glyph alpha)
-        if (dist == 0 && hasText)
+        // TRUE Per-Glyph / Per-Character HDR Optical Glow via Win2D CanvasTextLayout + GPU GaussianBlurEffect
+        // (ZERO rectangular DropShadow box around the sentence!)
+        if (dist == 0 && hasText && slot.GlyphHdrImage != null)
         {
-            try
-            {
-                if (slot.HdrGlowShadow == null)
-                {
-                    var blkVis = ElementCompositionPreview.GetElementVisual(slot.Block);
-                    var comp = blkVis.Compositor;
-                    var shadow = comp.CreateDropShadow();
-                    shadow.Mask = slot.Block.GetAlphaMask();
-                    shadow.Offset = Vector3.Zero;
-                    var sprite = comp.CreateSpriteVisual();
-                    sprite.Shadow = shadow;
-                    sprite.RelativeSizeAdjustment = Vector2.One;
-                    ElementCompositionPreview.SetElementChildVisual(slot.Block, sprite);
-                    slot.HdrGlowShadow = shadow;
-                }
-                slot.HdrGlowShadow.Color = _isLightCover
-                    ? Color.FromArgb(52, 0, 0, 0)
-                    : Color.FromArgb(148, 255, 255, 255);
-                slot.HdrGlowShadow.BlurRadius = _isLightCover ? 8f : 18f;
-                slot.HdrGlowShadow.Opacity = 1.0f;
-            }
-            catch { }
+            slot.Block.Opacity = 0.0;
+            slot.GlyphHdrImage.Visibility = Visibility.Visible;
+            RenderPerGlyphHdrGlow(slot, mainColor);
         }
-        else if (slot.HdrGlowShadow != null)
+        else
         {
-            slot.HdrGlowShadow.Opacity = 0.0f;
+            slot.Block.Opacity = 1.0;
+            if (slot.GlyphHdrImage != null)
+            {
+                slot.GlyphHdrImage.Visibility = Visibility.Collapsed;
+            }
         }
 
         if (slot.BlurProps != null)
@@ -1043,5 +1138,139 @@ public sealed partial class LyricsViewControl : UserControl
             opacityAnim.InsertKeyFrame(1.0f, targetOpacity, smoothEase);
         }
         visual.StartAnimation("Opacity", opacityAnim);
+    }
+
+    /// <summary>
+    /// Renders TRUE per-glyph / per-character HDR luminous text glow directly on the vector glyph shapes
+    /// using Win2D CanvasTextLayout + GPU GaussianBlurEffect (ZERO rectangular bounding box around the line!).
+    /// Characters progressively illuminate with a subtle HDR brilliance wave synced to playback progress.
+    /// </summary>
+    private void RenderPerGlyphHdrGlow(LyricSlot slot, Color mainColor)
+    {
+        if (slot.GlyphHdrImage == null || ShareCardStudioEngine.IsExportingVideo) return;
+        string text = slot.Block.Text;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            slot.GlyphHdrImage.Visibility = Visibility.Collapsed;
+            slot.Block.Opacity = 1.0;
+            return;
+        }
+
+        try
+        {
+            double availW = LyricsViewport != null && LyricsViewport.ActualWidth > 60
+                ? Math.Max(180, LyricsViewport.ActualWidth - 24)
+                : 460;
+            const float padX = 20f;
+            const float padY = 18f;
+
+            var device = CanvasDevice.GetSharedDevice();
+            var hAlign = _textAlignmentMode switch
+            {
+                "center" => CanvasHorizontalAlignment.Center,
+                "right" => CanvasHorizontalAlignment.Right,
+                "justify" => CanvasHorizontalAlignment.Justified,
+                _ => CanvasHorizontalAlignment.Left,
+            };
+
+            string resolvedFamily = _fontFamilyName;
+            if (!string.IsNullOrWhiteSpace(_latinFontName) && !text.Any(c => c >= 0x2E80))
+            {
+                resolvedFamily = _latinFontName;
+            }
+
+            using var fmt = new CanvasTextFormat
+            {
+                FontFamily = resolvedFamily,
+                FontSize = (float)Math.Max(12.0, slot.Block.FontSize),
+                FontWeight = slot.Block.FontWeight,
+                HorizontalAlignment = hAlign,
+                VerticalAlignment = CanvasVerticalAlignment.Top,
+                WordWrapping = CanvasWordWrapping.Wrap,
+            };
+
+            using var layout = new CanvasTextLayout(device, text, fmt, (float)availW, 420f);
+            float boundsW = Math.Max(40f, (float)Math.Ceiling(Math.Max(layout.LayoutBounds.Width, availW)));
+            float boundsH = Math.Max(28f, (float)Math.Ceiling(layout.LayoutBounds.Height + 6f));
+            int imgW = Math.Clamp((int)Math.Ceiling(boundsW + padX * 2f), 64, 2048);
+            int imgH = Math.Clamp((int)Math.Ceiling(boundsH + padY * 2f), 48, 800);
+
+            // Compute per-character karaoke/HDR progression along the active lyric line
+            double lineProgress = 1.0;
+            if (_activeIndex >= 0 && _activeIndex < _lines.Count)
+            {
+                long startMs = _lines[_activeIndex].TimeMs;
+                long nextMs = (_activeIndex + 1 < _lines.Count)
+                    ? Math.Max(startMs + 800, _lines[_activeIndex + 1].TimeMs)
+                    : startMs + 3600;
+                double dur = Math.Max(600.0, Math.Min(12000.0, nextMs - startMs));
+                lineProgress = Math.Clamp((_lastPositionMs - startMs) / dur, 0.0, 1.0);
+            }
+
+            int totalChars = text.Length;
+            int litCharCount = Math.Clamp((int)Math.Ceiling(totalChars * lineProgress), 1, Math.Max(1, totalChars));
+
+            // 1. Render ONLY the glyph silhouettes onto a transparent offscreen target for pure per-glyph bloom
+            using var glyphMaskRt = new CanvasRenderTarget(device, imgW, imgH, 96f);
+            using (var gds = glyphMaskRt.CreateDrawingSession())
+            {
+                gds.Clear(Colors.Transparent);
+                Color glowTint = _isLightCover
+                    ? Color.FromArgb(80, mainColor.R, mainColor.G, mainColor.B)
+                    : Color.FromArgb(210, 255, 255, 255);
+                // Highlight already-sung glyphs brighter in the glow mask!
+                layout.SetColor(0, totalChars, Color.FromArgb((byte)(glowTint.A * 0.48), glowTint.R, glowTint.G, glowTint.B));
+                if (litCharCount > 0)
+                {
+                    layout.SetColor(0, litCharCount, glowTint);
+                }
+                gds.DrawTextLayout(layout, padX, padY, glowTint);
+            }
+
+            // 2. Composite two-tier pure-glyph HDR optical bloom + razor-sharp per-character foreground glyphs
+            if (slot.GlyphHdrSource == null
+                || (int)slot.GlyphHdrSource.SizeInPixels.Width != imgW
+                || (int)slot.GlyphHdrSource.SizeInPixels.Height != imgH)
+            {
+                slot.GlyphHdrSource = new CanvasImageSource(device, imgW, imgH, 96f);
+                slot.GlyphHdrImage.Source = slot.GlyphHdrSource;
+            }
+
+            using var ds = slot.GlyphHdrSource.CreateDrawingSession(Colors.Transparent);
+            using var wideBloom = new GaussianBlurEffect
+            {
+                Source = glyphMaskRt,
+                BlurAmount = _isLightCover ? 3.5f : 7.2f,
+                BorderMode = EffectBorderMode.Soft,
+                Optimization = EffectOptimization.Balanced,
+            };
+            using var tightBloom = new GaussianBlurEffect
+            {
+                Source = glyphMaskRt,
+                BlurAmount = _isLightCover ? 1.4f : 2.8f,
+                BorderMode = EffectBorderMode.Soft,
+                Optimization = EffectOptimization.Speed,
+            };
+            ds.DrawImage(wideBloom);
+            ds.DrawImage(tightBloom);
+
+            // Foreground crisp glyphs: sung characters full HDR luminance, upcoming characters slightly softer
+            Color unsungCol = Color.FromArgb(
+                (byte)Math.Round(mainColor.A * 0.72),
+                mainColor.R,
+                mainColor.G,
+                mainColor.B);
+            layout.SetColor(0, totalChars, unsungCol);
+            if (litCharCount > 0)
+            {
+                layout.SetColor(0, litCharCount, mainColor);
+            }
+            ds.DrawTextLayout(layout, padX, padY, mainColor);
+        }
+        catch
+        {
+            slot.Block.Opacity = 1.0;
+            if (slot.GlyphHdrImage != null) slot.GlyphHdrImage.Visibility = Visibility.Collapsed;
+        }
     }
 }

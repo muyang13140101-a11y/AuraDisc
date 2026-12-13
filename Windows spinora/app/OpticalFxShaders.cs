@@ -529,3 +529,108 @@ internal readonly partial struct SmoothOklabBackdropShader(
         return new float4(r, g, b, 1.0f);
     }
 }
+
+/// <summary>
+/// 8. 3D 载体模式全屏真实三四色柔和渐变 + 图 2 光学镜头炫光动态光效着色器
+///    严格仅使用当前静态封面提取的 4 组真实颜色生成缓慢流动渐变罩（绝不混入虚假绿色/彩虹偏色），
+///    叠加缓慢漂移的光学星芒主光核、局部色散虹弧与斜轴圆形散景光斑（图 2 风格），半透明叠加在居中模糊封面底层之上
+/// </summary>
+[D2DInputCount(0)]
+[D2DRequiresScenePosition]
+[D2DShaderProfile(D2D1ShaderProfile.PixelShader50)]
+[D2DGeneratedPixelShaderDescriptor]
+internal readonly partial struct AmbientAuraWaveShader(
+    float width,
+    float height,
+    float timeSec,
+    float3 c1,
+    float3 c2,
+    float3 c3,
+    float3 c4) : ID2D1PixelShader
+{
+    public float4 Execute()
+    {
+        float2 pos = D2D.GetScenePosition().XY;
+        float2 uv = new float2(pos.X / Hlsl.Max(width, 1.0f), pos.Y / Hlsl.Max(height, 1.0f));
+        float aspect = Hlsl.Max(width, 1.0f) / Hlsl.Max(height, 1.0f);
+
+        float t = timeSec * 0.22f;
+
+        // 1. Pure 4-Color Cover-Faithful Flowing Gradient Veil (ZERO fake rainbow/green contamination!)
+        float2 p = new float2((uv.X - 0.5f) * aspect, uv.Y - 0.5f);
+        float2 warp = new float2(
+            Hlsl.Sin(p.Y * 1.8f + t * 0.65f) * 0.16f,
+            Hlsl.Cos(p.X * 1.6f - t * 0.52f) * 0.14f);
+        float2 q = p + warp;
+
+        float2 e1 = new float2(-0.34f * aspect + 0.12f * Hlsl.Sin(t * 0.55f), -0.18f + 0.12f * Hlsl.Cos(t * 0.45f));
+        float2 e2 = new float2(0.30f * aspect + 0.14f * Hlsl.Cos(t * 0.42f), 0.18f + 0.12f * Hlsl.Sin(t * 0.50f));
+        float2 e3 = new float2(0.02f * aspect + 0.16f * Hlsl.Sin(t * 0.36f + 1.5f), 0.22f + 0.10f * Hlsl.Cos(t * 0.40f));
+
+        float w1 = Hlsl.Exp(-Hlsl.Dot(q - e1, q - e1) * 1.35f);
+        float w2 = Hlsl.Exp(-Hlsl.Dot(q - e2, q - e2) * 1.25f);
+        float w3 = Hlsl.Exp(-Hlsl.Dot(q - e3, q - e3) * 1.45f);
+
+        float3 gradCol = Hlsl.Lerp(c3, c2, Hlsl.Saturate(0.5f + 0.5f * Hlsl.Sin(q.X * 0.9f + q.Y * 0.8f + t * 0.30f)));
+        gradCol = Hlsl.Lerp(gradCol, c1, Hlsl.Clamp(w1 * 0.78f, 0.0f, 0.78f));
+        gradCol = Hlsl.Lerp(gradCol, c4, Hlsl.Clamp(w2 * 0.55f, 0.0f, 0.55f));
+        gradCol = Hlsl.Lerp(gradCol, Hlsl.Lerp(c1, c2, 0.5f), Hlsl.Clamp(w3 * 0.38f, 0.0f, 0.38f));
+
+        // Semi-transparent veil (0.70 alpha) so the centered Gaussian-blurred album cover underneath breathes through!
+        float veilAlpha = 0.70f;
+
+        // 2. Dynamic Optical Lens Flare (Image 2 style: gentle starburst core + localized chromatic arc + diagonal bokeh ghosts)
+        float2 flareCore = new float2(
+            -0.30f * aspect + 0.08f * Hlsl.Sin(t * 0.42f),
+            -0.22f + 0.06f * Hlsl.Cos(t * 0.36f));
+        float2 dCore = p - flareCore;
+        float rCore = Hlsl.Length(dCore);
+        float angCore = Hlsl.Atan2(dCore.Y, dCore.X);
+
+        float breath = 0.84f + 0.16f * Hlsl.Sin(t * 1.15f);
+        // Soft luminous core + delicate radial starburst rays
+        float coreSpot = Hlsl.Exp(-rCore * rCore * 115.0f) * 0.52f;
+        float coreHalo = Hlsl.Exp(-rCore * rCore * 14.0f) * 0.16f;
+        float rays = (0.5f + 0.5f * Hlsl.Cos(angCore * 14.0f + t * 0.35f)) * Hlsl.Exp(-rCore * 6.5f) * 0.12f;
+        float3 flareRgb = new float3(0.96f, 0.98f, 1.0f) * (coreSpot + coreHalo + rays) * breath;
+
+        // Localized chromatic rainbow arc tucked just above-left of the core (Image 2 signature)
+        float arcR = Hlsl.Abs(rCore - 0.155f);
+        float arcMask = Hlsl.Exp(-arcR * arcR * 420.0f)
+            * Hlsl.SmoothStep(-0.2f, 0.85f, Hlsl.Dot(dCore / Hlsl.Max(rCore, 0.001f), new float2(-0.55f, -0.83f)));
+        float specT = Hlsl.Saturate((rCore - 0.115f) / 0.08f);
+        float3 arcSpectrum = new float3(
+            Hlsl.SmoothStep(0.35f, 0.90f, specT),
+            Hlsl.Sin(specT * 3.14159f),
+            Hlsl.SmoothStep(0.65f, 0.10f, specT));
+        flareRgb += arcSpectrum * arcMask * 0.22f * breath;
+
+        // Diagonal optical-axis translucent circular bokeh ghosts passing through screen center
+        float2 axis = -flareCore;
+        float2 gPos1 = flareCore + axis * 0.58f;
+        float2 gPos2 = flareCore + axis * 1.38f;
+        float2 gPos3 = flareCore + axis * 1.85f;
+        float2 gPos4 = flareCore - axis * 0.42f;
+
+        float g1 = Hlsl.Exp(-Hlsl.Dot(p - gPos1, p - gPos1) * 32.0f) * 0.11f;
+        float dG2 = Hlsl.Length(p - gPos2);
+        float g2 = (1.0f - Hlsl.SmoothStep(0.115f, 0.155f, dG2)) * 0.075f;
+        float dG3 = Hlsl.Length(p - gPos3);
+        float g3 = (1.0f - Hlsl.SmoothStep(0.085f, 0.115f, dG3)) * 0.055f;
+        float dG4 = Hlsl.Length(p - gPos4);
+        float g4 = (1.0f - Hlsl.SmoothStep(0.032f, 0.048f, dG4)) * 0.085f;
+
+        float3 ghostTintA = Hlsl.Lerp(c1, new float3(0.55f, 0.78f, 1.0f), 0.35f);
+        float3 ghostTintB = Hlsl.Lerp(c4, new float3(0.76f, 0.58f, 0.98f), 0.35f);
+        flareRgb += (ghostTintA * (g1 + g4) + ghostTintB * (g2 + g3)) * breath;
+
+        // Dithered premultiplied output (gradCol at veilAlpha + additive optical flare)
+        float ign1 = Hlsl.Frac(52.9829189f * Hlsl.Frac(0.06711056f * pos.X + 0.00583715f * pos.Y));
+        float ign2 = Hlsl.Frac(52.9829189f * Hlsl.Frac(0.06711056f * (pos.X + 1.0f) + 0.00583715f * (pos.Y + 1.0f)));
+        float dither = (ign1 + ign2 - 1.0f) * (0.60f / 255.0f);
+
+        float3 outRgb = Hlsl.Saturate(gradCol * veilAlpha + flareRgb + dither);
+        float outA = Hlsl.Clamp(veilAlpha + Hlsl.Max(flareRgb.X, Hlsl.Max(flareRgb.Y, flareRgb.Z)) * 0.55f, 0.0f, 1.0f);
+        return new float4(outRgb, outA);
+    }
+}

@@ -142,6 +142,18 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         return vec4<f32>(lit, u.tint_color.a);
     }
 
+    // Sacred Ethereal Warm-Gold Luminous Musical Notes (Mode 13)
+    if (detail_mode >= 12.5 && detail_mode < 13.5) {
+        let pulse = 0.88 + 0.12 * sin(u.flags.y * 3.2 + in.world_pos.y * 5.0 + in.world_pos.x * 3.0);
+        let fresnel_halo = pow(1.0 - ndotv, 1.65);
+        let ivory_core = vec3<f32>(1.0, 0.97, 0.84);
+        let sacred_gold = vec3<f32>(1.0, 0.80, 0.30);
+        let base_glow = mix(sacred_gold, ivory_core, pow(ndotv, 1.15) * 0.72 + 0.18);
+        let lit = (base_glow * 1.32 + vec3<f32>(1.0, 0.94, 0.72) * fresnel_halo * 0.85) * pulse;
+        let soft_alpha = clamp(u.tint_color.a * (0.64 + 0.36 * ndotv), 0.0, 0.95);
+        return vec4<f32>(lit, soft_alpha);
+    }
+
     var extra_glow = vec3<f32>(0.0);
     var groove_spec = 1.0;
 

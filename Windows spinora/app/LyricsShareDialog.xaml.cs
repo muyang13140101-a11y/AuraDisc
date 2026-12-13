@@ -203,6 +203,8 @@ public sealed partial class LyricsShareDialog : ContentDialog
     private Button? _btnDur10s;
     private Button? _btnDur15s;
     private Button? _btnToggleAvoidCover;
+    private Button? _btnToggleSkipCoverMat;
+    private bool _skipCoverMaterial;
     private Button? _btnToggleHierarchy;
     private Button? _btnToggleTimecode;
     private Button? _btnToggleSwatches;
@@ -223,6 +225,7 @@ public sealed partial class LyricsShareDialog : ContentDialog
         _btnDur10s = root.FindName("BtnDur10s") as Button;
         _btnDur15s = root.FindName("BtnDur15s") as Button;
         _btnToggleAvoidCover = root.FindName("BtnToggleAvoidCover") as Button;
+        _btnToggleSkipCoverMat = root.FindName("BtnToggleSkipCoverMat") as Button;
         _btnToggleHierarchy = root.FindName("BtnToggleHierarchy") as Button;
         _btnToggleTimecode = root.FindName("BtnToggleTimecode") as Button;
         _btnToggleSwatches = root.FindName("BtnToggleSwatches") as Button;
@@ -237,6 +240,14 @@ public sealed partial class LyricsShareDialog : ContentDialog
             _btnToggleAvoidCover.Click += (_, _) =>
             {
                 _fxParams.AvoidCover = !_fxParams.AvoidCover;
+                UpdateControlsAndPreview();
+            };
+        }
+        if (_btnToggleSkipCoverMat != null)
+        {
+            _btnToggleSkipCoverMat.Click += (_, _) =>
+            {
+                _skipCoverMaterial = !_skipCoverMaterial;
                 UpdateControlsAndPreview();
             };
         }
@@ -393,7 +404,7 @@ public sealed partial class LyricsShareDialog : ContentDialog
         if (root.FindName("BtnCopyCardImage") is Button bCopyImg) bCopyImg.Click += async (_, _) => await CopyCardPngToClipboardAsync();
         if (root.FindName(nameof(BtnExport4kCard)) is Button bExpPng) bExpPng.Click += async (_, _) => await Export4kCardAsync();
         if (root.FindName(nameof(BtnExportLiveMp4)) is Button bExpMp4) bExpMp4.Click += async (_, _) => await ExportLiveVideoMp4Async();
-        if (root.FindName("BtnExportLivePhoto") is Button bExpLp) bExpLp.Click += async (_, _) => await ExportLivePhotoAsync();
+        if (root.FindName("BtnExportLivePhoto") is Button bExpLp) bExpLp.Click += async (_, _) => { try { await ExportLivePhotoAsync(); } catch { } };
     }
 
     private void SetMp4Duration(int sec)
@@ -451,7 +462,7 @@ public sealed partial class LyricsShareDialog : ContentDialog
         Func<List<MenuOption>> optionsFactory,
         Func<int> getActiveIdx,
         Action<int> onSelect,
-        double minWidth = 236,
+        double minWidth = 132,
         bool closeOnPick = true)
     {
         if (root.FindName(btnName) is not Button btn || anchorWrap == null) return;
@@ -622,6 +633,7 @@ public sealed partial class LyricsShareDialog : ContentDialog
         }
 
         UpdatePillToggleVisual(_btnToggleAvoidCover, _fxParams.AvoidCover);
+        UpdatePillToggleVisual(_btnToggleSkipCoverMat, _skipCoverMaterial);
         UpdatePillToggleVisual(_btnToggleHierarchy, _hierarchicalFocus);
         UpdatePillToggleVisual(_btnToggleTimecode, _showTimecode);
         UpdatePillToggleVisual(_btnToggleSwatches, _showSwatches);
@@ -697,6 +709,7 @@ public sealed partial class LyricsShareDialog : ContentDialog
             CustomTextColor = GetColorSpecs()[_colorIdx].CustomValue,
             CoverMode = (ShareCoverSourceMode)_coverSrcIdx,
             SurfaceFinish = (ShareSurfaceFinish)_surfaceIdx,
+            SkipCoverMaterial = _skipCoverMaterial,
             HierarchicalFocus = _hierarchicalFocus,
             ShowTimecode = _showTimecode,
             ShowPaletteStrip = _showSwatches,
@@ -940,11 +953,17 @@ public sealed partial class LyricsShareDialog : ContentDialog
                     if (ExportStatusText != null) ExportStatusText.Text = msg;
                 }));
 
-            if (ExportStatusText != null) ExportStatusText.Text = $"已导出实况照片：{jpgPath} + {System.IO.Path.GetFileName(movPath)}";
+            DispatcherQueue?.TryEnqueue(() =>
+            {
+                if (ExportStatusText != null) ExportStatusText.Text = $"已导出实况照片：{jpgPath} + {System.IO.Path.GetFileName(movPath)}";
+            });
         }
         catch (Exception ex)
         {
-            if (ExportStatusText != null) ExportStatusText.Text = $"实况照片导出失败：{ex.Message}";
+            DispatcherQueue?.TryEnqueue(() =>
+            {
+                if (ExportStatusText != null) ExportStatusText.Text = $"实况照片导出失败：{ex.Message}";
+            });
         }
         finally
         {
@@ -1226,7 +1245,7 @@ public sealed partial class LyricsShareDialog : ContentDialog
         List<MenuOption> options,
         int activeIdx,
         Action<int> onPick,
-        double customMinWidth = 240)
+        double customMinWidth = 132)
     {
         if (DropdownOverlayHost == null || DropdownMenuCard == null || DropdownMenuItemsPanel == null) return;
 
@@ -1282,19 +1301,6 @@ public sealed partial class LyricsShareDialog : ContentDialog
             titleRow.Children.Add(lbl);
             centerStack.Children.Add(titleRow);
 
-            if (!string.IsNullOrWhiteSpace(opt.Subtitle))
-            {
-                centerStack.Children.Add(new TextBlock
-                {
-                    Text = opt.Subtitle,
-                    FontSize = 10,
-                    Foreground = new SolidColorBrush(Color.FromArgb(195, 255, 255, 255)),
-                    TextAlignment = TextAlignment.Center,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                });
-            }
-
             int capturedIdx = opt.Index;
             var itemBtn = new Button
             {
@@ -1302,8 +1308,8 @@ public sealed partial class LyricsShareDialog : ContentDialog
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Center,
                 VerticalContentAlignment = VerticalAlignment.Center,
-                Padding = new Thickness(12, 6, 12, 6),
-                CornerRadius = new CornerRadius(14),
+                Padding = new Thickness(8, 5, 8, 5),
+                CornerRadius = new CornerRadius(12),
                 BorderThickness = new Thickness(0),
                 Background = new SolidColorBrush(isSelected ? Color.FromArgb(72, 255, 255, 255) : Colors.Transparent),
                 Foreground = new SolidColorBrush(Colors.White),
@@ -1317,10 +1323,12 @@ public sealed partial class LyricsShareDialog : ContentDialog
         double hostH = Math.Max(300.0, LyricsStudioRoot?.ActualHeight ?? 540.0);
         Point pt = anchor.TransformToVisual(coordRoot).TransformPoint(new Point(0, 0));
 
-        double menuW = Math.Max(anchor.ActualWidth, customMinWidth);
-        bool hasSubtitles = options.Any(o => !string.IsNullOrWhiteSpace(o.Subtitle));
-        double rowH = hasSubtitles ? 44.0 : 34.0;
-        double estMenuH = Math.Min(310.0, options.Count * rowH + 24.0);
+        // Tight, sleek dropdown width hugging the title with zero wasted side margins
+        int maxChars = options.Count > 0 ? options.Max(o => o.Label.Length) : 5;
+        double contentW = Math.Clamp(maxChars * 14.5 + 34.0, 112.0, 168.0);
+        double menuW = Math.Min(Math.Max(anchor.ActualWidth, Math.Min(customMinWidth, contentW)), 172.0);
+        double rowH = 30.0;
+        double estMenuH = Math.Min(310.0, options.Count * rowH + 20.0);
 
         double spaceBelow = hostH - (pt.Y + anchor.ActualHeight + 6.0);
         double top = (spaceBelow >= estMenuH || spaceBelow >= pt.Y)

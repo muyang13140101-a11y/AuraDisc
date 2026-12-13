@@ -806,10 +806,18 @@ pub fn fetch_lyrics_native_v2(
     );
     if let Ok(guard) = lyrics_cache().lock() {
         if let Some(cached) = guard.get(&cache_key) {
-            return Ok(cached.clone());
+            let needs_pron = cached.lines.iter().any(|l| l.pron_lang.is_empty() && !l.text.trim().is_empty());
+            if !needs_pron {
+                return Ok(cached.clone());
+            }
         }
     }
-    if let Some(disk_cached) = load_disk_cached_lyrics(&cache_key) {
+    if let Some(mut disk_cached) = load_disk_cached_lyrics(&cache_key) {
+        let needs_pron = disk_cached.lines.iter().any(|l| l.pron_lang.is_empty() || (l.pronunciation.is_empty() && l.pron_lang != "other"));
+        if needs_pron {
+            enrich_pronunciations(&mut disk_cached);
+            save_disk_cached_lyrics(&cache_key, &disk_cached);
+        }
         if let Ok(mut guard) = lyrics_cache().lock() {
             guard.insert(cache_key, disk_cached.clone());
         }

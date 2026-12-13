@@ -29,9 +29,8 @@ pub enum HandsOnHitType {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DragMode {
-    LidHinge,      // Left-drag on lid: screen-space tangent hinge rotation (0°..112°)
+    LidHinge,      // Left-drag on lid: screen-space tangent hinge rotation (0°..145°)
     RotateInPlace, // Left-drag on case/disc: rotate around own 3D geometric center
-    MoveInSpace,   // Right-drag or Shift+Left-drag: 3D spatial detachment & translation
 }
 
 #[derive(Clone, Debug)]
@@ -68,11 +67,10 @@ pub struct CdStageController {
     // --- Node Spatial Transforms ---
     pub case_group_pos: Vec3,
     pub case_group_quat: Quat,
-    pub lid_hinge_angle: f32, // 0.0 (closed) .. -112° (-1.9547 rad)
+    pub lid_hinge_angle: f32, // 0.0 (closed) .. -145° (-2.53 rad)
     pub hands_lid_target: Option<f32>,
     pub disc_pos: Vec3,
     pub disc_quat: Quat,
-    pub disc_out_of_case: bool,
 
     // --- Hands-On Tween Queue & Active Drag ---
     pub tweens: Vec<PartTween>,
@@ -98,7 +96,6 @@ impl Default for CdStageController {
             hands_lid_target: None,
             disc_pos: Vec3::new(0.0, 0.0, -0.045),
             disc_quat: Quat::IDENTITY,
-            disc_out_of_case: false,
             tweens: Vec::new(),
             active_drag: None,
         }
@@ -172,9 +169,6 @@ impl CdStageController {
             }
 
             if progress >= 1.0 {
-                if self.tweens[i].reattach_on_complete {
-                    self.disc_out_of_case = false;
-                }
                 self.tweens.remove(i);
             }
         }
@@ -194,8 +188,8 @@ impl CdStageController {
             }
         }
 
-        // 5. 5-Stage Play/Pause Ceremony & Track-Swap State Machine (`cdModel.js` lines 3466-3545)
-        if !self.disc_out_of_case && self.tweens.is_empty() && self.active_drag.is_none() {
+        // 5. 5-Stage Play/Pause Ceremony & Track-Swap State Machine
+        if self.tweens.is_empty() && self.active_drag.is_none() {
             let should_open = self.is_playing && !self.is_swapping_disc;
             let ceremony_target = if should_open { 1.0 } else { 0.0 };
             let ceremony_speed = if self.is_swapping_disc { 2.0 } else { 0.95 };
@@ -214,16 +208,16 @@ impl CdStageController {
 
             let p = self.play_ceremony_progress;
 
-            // A. Acrylic Lid Hinge Angle (0..0.42 opens wide to -84°, 0.42..1.0 settles back to -76°)
+            // A. Acrylic Lid Hinge Angle (0..0.44 opens gracefully to -134°, 0.44..1.0 settles at showcase -126°)
             if self.hands_lid_target.is_none() && (self.is_playing || self.play_ceremony_progress > 0.001) {
-                let open_lid_wide_angle = -84.0f32.to_radians();
-                let open_lid_play_angle = -76.0f32.to_radians();
-                self.lid_hinge_angle = if p <= 0.42 {
-                    let t = p / 0.42;
+                let open_lid_wide_angle = -134.0f32.to_radians();
+                let open_lid_play_angle = -126.0f32.to_radians();
+                self.lid_hinge_angle = if p <= 0.44 {
+                    let t = p / 0.44;
                     let ease = 0.5 - 0.5 * (t * PI).cos();
                     ease * open_lid_wide_angle
                 } else {
-                    let t = (p - 0.42) / 0.58;
+                    let t = (p - 0.44) / 0.56;
                     let ease = 0.5 - 0.5 * (t * PI).cos();
                     open_lid_wide_angle + (open_lid_play_angle - open_lid_wide_angle) * ease
                 };
@@ -257,20 +251,29 @@ impl CdStageController {
 
             // D. Dynamic Pitch/Yaw Presentation Tilt
             let tilt_phase = (((p - 0.15) / 0.75).clamp(0.0, 1.0) * PI).sin();
-            let current_rot_y = -0.14 * tilt_phase;
-            let current_rot_x = -0.04 * tilt_phase;
+            let current_rot_y = -0.10 * tilt_phase;
+            let current_rot_x = -0.03 * tilt_phase;
 
             self.disc_pos = Vec3::new(current_x, 0.0, current_z);
             self.disc_quat = Quat::from_euler(EulerRot::YXZ, current_rot_y, current_rot_x, 0.0);
-
-            // E. Dynamic Center-of-Mass Counter-Shift (`caseGroup.position.x = -currentX * 0.38`)
-            self.case_group_pos.x = -current_x * 0.38;
         }
+
+        // E. Dynamic Visual Center Pivot: tracks the live screen-space midpoint of [forward-projected lid tip .. disc right edge]
+        //    so the pivot point moves dynamically with the case's open/closed state and ALWAYS aligns with the PlayerCard centerline!
+        let lid_cos = self.lid_hinge_angle.cos();
+        let lid_sin = (-self.lid_hinge_angle).sin().max(0.0);
+        // Perspective foreshortening compensation: open lid swings toward +Z camera, appearing ~18% wider on the left
+        let persp_boost = 1.0 + 0.18 * lid_sin;
+        let lid_tip_x = (-CASE_WIDTH * 0.5 + CASE_WIDTH * lid_cos) * persp_boost;
+        let visual_min_x = (-CASE_WIDTH * 0.5).min(lid_tip_x);
+        let visual_max_x = (CASE_WIDTH * 0.5).max(self.disc_pos.x + DISC_R3_OUTER);
+        let target_pivot_x = 0.5 * (visual_min_x + visual_max_x) * CASE_GROUP_SCALE;
+        self.case_group_pos.x += (target_pivot_x - self.case_group_pos.x) * (1.0 - (-dt * 14.0).exp());
 
         // 6. 25 RPM Constant Cruise Spin (`cdModel.js` lines 3547-3563)
         let should_spin = self.is_playing
             && !self.is_swapping_disc
-            && (self.play_ceremony_progress > 0.32 || self.disc_out_of_case);
+            && self.play_ceremony_progress > 0.32;
         if should_spin {
             self.current_angular_velocity +=
                 (self.target_angular_velocity - self.current_angular_velocity) * (1.0 - (1.0 - 0.06f32).powf(dt * 60.0));
@@ -289,9 +292,11 @@ impl CdStageController {
     // Hierarchical World Matrices for CaseBody, LidHinge, DiscAssembly, Shadow
     // =========================================================================
     pub fn compute_node_matrices(&self, stage_root: Mat4) -> (Mat4, Mat4, Mat4, Mat4) {
+        // Dynamic visual pivot (`case_group_pos.x`) shifts smoothly with case open/closed state,
+        // and `case_group_quat` rotates cleanly around that LIVE dynamic visual center!
         let case_mat = stage_root
-            * Mat4::from_translation(self.case_group_pos)
             * Mat4::from_quat(self.case_group_quat)
+            * Mat4::from_translation(Vec3::new(-self.case_group_pos.x, self.case_group_pos.y, self.case_group_pos.z))
             * Mat4::from_scale(Vec3::splat(CASE_GROUP_SCALE));
 
         let hinge_pivot = Vec3::from(LID_HINGE_PIVOT);
@@ -299,12 +304,7 @@ impl CdStageController {
             * Mat4::from_translation(hinge_pivot)
             * Mat4::from_rotation_y(self.lid_hinge_angle);
 
-        let disc_parent = if self.disc_out_of_case {
-            stage_root * Mat4::from_scale(Vec3::splat(CASE_GROUP_SCALE))
-        } else {
-            case_mat
-        };
-        let disc_mat = disc_parent
+        let disc_mat = case_mat
             * Mat4::from_translation(self.disc_pos)
             * Mat4::from_quat(self.disc_quat)
             * Mat4::from_rotation_z(self.disc_spin_angle_z);
@@ -399,10 +399,7 @@ impl CdStageController {
                     return 0;
                 };
 
-                let is_translate_intent = (button_flags & 2) != 0 || (button_flags & 4) != 0;
-                let mode = if is_translate_intent {
-                    DragMode::MoveInSpace
-                } else if hit_type == HandsOnHitType::Lid {
+                let mode = if hit_type == HandsOnHitType::Lid {
                     DragMode::LidHinge
                 } else {
                     DragMode::RotateInPlace
@@ -442,57 +439,15 @@ impl CdStageController {
                         return 1;
                     }
                     drag.started = true;
-
-                    if drag.mode == DragMode::MoveInSpace {
-                        if drag.hit_type == HandsOnHitType::Disc && !self.disc_out_of_case {
-                            self.disc_out_of_case = true;
-                        }
-                        let obj_pos = match drag.hit_type {
-                            HandsOnHitType::Disc => self.disc_pos,
-                            _ => self.case_group_pos,
-                        };
-                        drag.drag_plane_point = obj_pos;
-                        if let Some(ray_pt) = intersect_ray_plane(
-                            norm_x,
-                            norm_y,
-                            vp_inv,
-                            cam_pos,
-                            drag.drag_plane_normal,
-                            drag.drag_plane_point,
-                        ) {
-                            drag.drag_world_offset = obj_pos - ray_pt;
-                        }
-                    }
                 }
 
                 match drag.mode {
                     DragMode::RotateInPlace => {
-                        let target = if drag.hit_type == HandsOnHitType::Disc {
-                            TweenTarget::DiscPositioner
-                        } else {
-                            TweenTarget::CaseGroup
-                        };
-                        self.rotate_part_in_place(target, pixel_dx, pixel_dy);
-                    }
-                    DragMode::MoveInSpace => {
-                        if let Some(ray_pt) = intersect_ray_plane(
-                            norm_x,
-                            norm_y,
-                            vp_inv,
-                            cam_pos,
-                            drag.drag_plane_normal,
-                            drag.drag_plane_point,
-                        ) {
-                            let new_pos = ray_pt + drag.drag_world_offset;
-                            if drag.hit_type == HandsOnHitType::Disc {
-                                self.disc_pos = new_pos;
-                            } else {
-                                self.case_group_pos = new_pos;
-                            }
-                        }
+                        // Rotate the whole CD jewel case assembly cleanly around its center (no disassembly!)
+                        self.rotate_part_in_place(TweenTarget::CaseGroup, pixel_dx, pixel_dy);
                     }
                     DragMode::LidHinge => {
-                        let max_lid_open = 112.0f32.to_radians();
+                        let max_lid_open = 145.0f32.to_radians();
                         self.lid_hinge_angle = (self.lid_hinge_angle + pixel_dx * 0.011).clamp(-max_lid_open, 0.0);
                         self.hands_lid_target = None;
                     }
@@ -507,63 +462,20 @@ impl CdStageController {
                     return 0;
                 };
                 if !drag.started {
-                    // Clean Click on a part: trigger mechanical toggle (`cdModel.js` lines 4137-4145)
-                    match drag.hit_type {
-                        HandsOnHitType::Lid => {
-                            self.hands_lid_target = Some(if self.lid_hinge_angle > -0.6 {
-                                -100.0f32.to_radians()
-                            } else {
-                                0.0
-                            });
-                        }
-                        HandsOnHitType::Disc => {
-                            if self.disc_out_of_case {
-                                self.snap_disc_home();
-                            } else {
-                                self.take_disc_out_of_case();
-                            }
-                        }
-                        HandsOnHitType::Case => {
-                            self.hands_lid_target = Some(if self.lid_hinge_angle > -0.6 {
-                                -100.0f32.to_radians()
-                            } else {
-                                0.0
-                            });
-                        }
-                    }
-                } else if drag.mode == DragMode::MoveInSpace && drag.hit_type == HandsOnHitType::Disc && self.disc_out_of_case {
-                    // Magnetic snap home when released near the jewel case (`cdModel.js` lines 4196-4200)
-                    let rel = self.disc_pos - self.case_group_pos;
-                    if rel.x.abs() < 1.4 && rel.y.abs() < 1.4 && rel.z.abs() < 1.8 {
-                        self.snap_disc_home();
-                    }
+                    // Clean Click on lid or case: smoothly toggle open/close (0° <-> -126°)
+                    self.hands_lid_target = Some(if self.lid_hinge_angle > -0.75 {
+                        -126.0f32.to_radians()
+                    } else {
+                        0.0
+                    });
                 } else if drag.mode == DragMode::LidHinge && self.lid_hinge_angle > -0.14 {
                     self.hands_lid_target = Some(0.0);
                 }
                 1
             }
             3 => {
-                // DoubleClicked (`dblclick`, lines 4230-4247)
-                if let Some((hit_type, _)) = self.pick_cd_part(norm_x, norm_y, vp_inv, cam_pos, stage_root) {
-                    match hit_type {
-                        HandsOnHitType::Disc => self.snap_disc_home(),
-                        _ => {
-                            self.tweens.retain(|t| t.target != TweenTarget::CaseGroup);
-                            self.tweens.push(PartTween {
-                                target: TweenTarget::CaseGroup,
-                                start_pos: self.case_group_pos,
-                                end_pos: Vec3::ZERO,
-                                start_quat: self.case_group_quat,
-                                end_quat: Quat::IDENTITY,
-                                duration: 0.42,
-                                elapsed: 0.0,
-                                reattach_on_complete: false,
-                            });
-                        }
-                    }
-                } else {
-                    self.reset_all_parts_to_pristine();
-                }
+                // DoubleClicked: smoothly reset orientation & pristine open/closed state
+                self.reset_all_parts_to_pristine();
                 1
             }
             _ => 0,
@@ -586,57 +498,20 @@ impl CdStageController {
         }
     }
 
-    pub fn take_disc_out_of_case(&mut self) {
-        if self.lid_hinge_angle > -1.1 {
-            self.hands_lid_target = Some(-100.0f32.to_radians());
-        }
-        self.disc_out_of_case = true;
-        let target_pos = if self.is_playing {
-            Vec3::new(1.35, 0.0, 0.19)
-        } else {
-            Vec3::new(1.48, 0.10, 0.45)
-        };
-        self.tweens.retain(|t| t.target != TweenTarget::DiscPositioner);
-        self.tweens.push(PartTween {
-            target: TweenTarget::DiscPositioner,
-            start_pos: self.disc_pos,
-            end_pos: target_pos,
-            start_quat: self.disc_quat,
-            end_quat: Quat::from_euler(EulerRot::YXZ, -0.18, 0.08, 0.0),
-            duration: 0.44,
-            elapsed: 0.0,
-            reattach_on_complete: false,
-        });
-    }
-
-    pub fn snap_disc_home(&mut self) {
-        let target_pos = if self.is_playing {
-            Vec3::new(1.35, 0.0, 0.19)
-        } else {
-            Vec3::new(0.0, 0.0, -0.045)
-        };
-        self.tweens.retain(|t| t.target != TweenTarget::DiscPositioner);
-        self.tweens.push(PartTween {
-            target: TweenTarget::DiscPositioner,
-            start_pos: self.disc_pos,
-            end_pos: target_pos,
-            start_quat: self.disc_quat,
-            end_quat: Quat::IDENTITY,
-            duration: 0.42,
-            elapsed: 0.0,
-            reattach_on_complete: true,
-        });
-    }
-
     pub fn reset_all_parts_to_pristine(&mut self) {
         self.active_drag = None;
-        self.snap_disc_home();
-        self.hands_lid_target = Some(if self.is_playing {
-            -76.0f32.to_radians()
+        let target_lid = if self.is_playing {
+            -126.0f32.to_radians()
         } else {
             0.0
-        });
-        let home_x = if self.is_playing { -1.40 * 0.38 } else { 0.0 };
+        };
+        self.hands_lid_target = Some(target_lid);
+        let persp_boost = 1.0 + 0.18 * (-target_lid).sin().max(0.0);
+        let lid_tip_x = (-CASE_WIDTH * 0.5 + CASE_WIDTH * target_lid.cos()) * persp_boost;
+        let visual_min_x = (-CASE_WIDTH * 0.5).min(lid_tip_x);
+        let disc_x = if self.is_playing { 1.40 } else { 0.0 };
+        let visual_max_x = (CASE_WIDTH * 0.5).max(disc_x + DISC_R3_OUTER);
+        let home_x = 0.5 * (visual_min_x + visual_max_x) * CASE_GROUP_SCALE;
         self.tweens.retain(|t| t.target != TweenTarget::CaseGroup);
         self.tweens.push(PartTween {
             target: TweenTarget::CaseGroup,

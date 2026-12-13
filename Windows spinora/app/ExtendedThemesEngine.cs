@@ -240,148 +240,151 @@ public static class ExtendedThemesEngine
 
         var (aBox, tBox) = SplitLayout();
 
+        // Helper: fuses PBR card surface material directly INTO the card background BEFORE covers, discs & text!
+        void ApplyBaseMat() => ShareCardStudioEngine.ApplyCardBaseMaterial(
+            device, ds, outW, outH, effPhase, opt.SurfaceFinish, opt.FxIndex == 10);
+
         switch (themeIdx)
         {
             case 12: // 牛皮纸信封
                 ds.Clear(opt.ThemeParams.BgTone == 2 ? Darken(Color.FromArgb(255, 212, 184, 146), 0.32f) : Color.FromArgb(255, 212, 184, 146));
+                ApplyBaseMat();
                 if (opt.CustomTextColor == null && opt.ThemeParams.BgTone != 2) { ink = Color.FromArgb(255, 42, 32, 22); muted = Color.FromArgb(165, 92, 72, 50); }
-                ds.DrawLine(0, 0, outW * 0.5f, outH * 0.24f, Color.FromArgb(75, 90, 62, 34), Math.Max(1.5f, minS * 0.003f));
-                ds.DrawLine(outW, 0, outW * 0.5f, outH * 0.24f, Color.FromArgb(75, 90, 62, 34), Math.Max(1.5f, minS * 0.003f));
-                ShareCardStudioEngine.DrawFramedArtwork(device, ds, art, artRect, aBox, rad, effOmega, isLive, 65);
+                ds.DrawLine(0, 0, outW * 0.5f, outH * 0.24f, Color.FromArgb(65, 90, 62, 34), Math.Max(1.5f, minS * 0.0025f));
+                ds.DrawLine(outW, 0, outW * 0.5f, outH * 0.24f, Color.FromArgb(65, 90, 62, 34), Math.Max(1.5f, minS * 0.0025f));
+                ShareCardStudioEngine.DrawFramedArtwork(device, ds, art, artRect, aBox, rad + minS * 0.008f, effOmega, isLive, 52);
                 if (opt.ThemeParams.DecorRichness > 0)
                 {
                     Vector2 sealC = new((float)aBox.Right - minS * 0.02f, (float)aBox.Bottom - minS * 0.02f);
-                    ds.FillCircle(sealC, minS * 0.038f, Color.FromArgb(235, 168, 36, 36));
-                    ds.DrawCircle(sealC, minS * 0.028f, Color.FromArgb(165, 245, 200, 175), Math.Max(1f, minS * 0.002f));
+                    ds.FillCircle(sealC, minS * 0.036f, Color.FromArgb(235, 168, 36, 36));
+                    ds.DrawCircle(sealC, minS * 0.026f, Color.FromArgb(165, 245, 200, 175), Math.Max(1f, minS * 0.002f));
                 }
                 break;
 
-            case 13: // 复古拍立得
+            case 13: // 复古拍立得 (无厚重外框，清透轻浮相片 + 极简手写落款)
                 ds.Clear(bg);
+                ApplyBaseMat();
                 {
-                    float framePad = minS * 0.032f;
-                    Rect pol = new(aBox.X - framePad, aBox.Y - framePad, aBox.Width + framePad * 2, aBox.Height + framePad * 3.4f);
-                    ds.FillRoundedRectangle(new Rect(pol.X + 4, pol.Y + 8, pol.Width, pol.Height), 4f, 4f, Color.FromArgb(75, 0, 0, 0));
-                    ds.FillRoundedRectangle(pol, 4f, 4f, Color.FromArgb(255, 250, 248, 244));
-                    ShareCardStudioEngine.DrawFramedArtwork(device, ds, art, artRect, aBox, 2f, effOmega, isLive, 0);
-                    ShareCardStudioEngine.DrawMonoText(ds, $"{opt.Title} — {opt.Artist}", new Rect(aBox.X, aBox.Bottom + framePad * 0.6f, aBox.Width, framePad * 2f), Color.FromArgb(220, 42, 42, 46), minS * 0.022f);
-                    if (!wide) tBox = new Rect(pad, pol.Bottom + pad * 0.45f, outW - pad * 2f, outH - pol.Bottom - pad * 1.1f);
-                    else tBox = new Rect(pol.Right + pad * 0.6f, pad, outW - pol.Right - pad * 1.6f, outH - pad * 2f);
+                    ShareCardStudioEngine.DrawFramedArtwork(device, ds, art, artRect, aBox, rad + minS * 0.008f, effOmega, isLive, 58);
+                    float capH = minS * 0.055f;
+                    ShareCardStudioEngine.DrawMonoText(ds, $"{opt.Title} — {opt.Artist}", new Rect(aBox.X, aBox.Bottom + minS * 0.018f, aBox.Width, capH), muted, minS * 0.020f);
+                    if (!wide) tBox = new Rect(pad, aBox.Bottom + capH + pad * 0.45f, outW - pad * 2f, Math.Max(60.0, outH - aBox.Bottom - capH - pad * 1.1f));
                 }
                 break;
 
-            case 14: // 老式磁带壳
+            case 14: // 老式磁带壳 (去黑底框，半透磨砂磁带轮廓 + 居中透明封面与双卷轴直接浮于材质卡片之上)
                 ds.Clear(bg);
+                ApplyBaseMat();
                 {
-                    Rect shell = new(aBox.X, aBox.Y + aBox.Height * 0.14, aBox.Width, aBox.Height * 0.66);
-                    ds.FillRoundedRectangle(shell, minS * 0.024f, minS * 0.024f, Color.FromArgb(215, 26, 28, 34));
-                    ds.DrawRoundedRectangle(shell, minS * 0.024f, minS * 0.024f, Color.FromArgb(140, 255, 255, 255), Math.Max(1.5f, minS * 0.003f));
-                    Rect win = new(shell.X + shell.Width * 0.12, shell.Y + shell.Height * 0.16, shell.Width * 0.76, shell.Height * 0.48);
-                    ShareCardStudioEngine.DrawFramedArtwork(device, ds, art, artRect, win, minS * 0.012f, effOmega, isLive, 0);
-                    float reelR = (float)win.Height * 0.28f;
+                    Rect win = new(aBox.X, aBox.Y + aBox.Height * 0.16, aBox.Width, aBox.Height * 0.64);
+                    ShareCardStudioEngine.DrawFramedArtwork(device, ds, art, artRect, win, minS * 0.022f, effOmega, isLive, 64);
+                    float reelR = (float)win.Height * 0.25f;
                     float ang = (float)(effPhase * Math.PI * 2.0);
                     for (int r = 0; r < 2; r++)
                     {
                         Vector2 rc = new((float)(win.X + win.Width * (r == 0 ? 0.28 : 0.72)), (float)(win.Y + win.Height * 0.5));
-                        ds.FillCircle(rc, reelR, Color.FromArgb(225, 240, 240, 242));
-                        ds.FillCircle(rc, reelR * 0.45f, Color.FromArgb(240, 22, 24, 30));
-                        ds.DrawLine(rc.X + MathF.Cos(ang) * reelR * 0.8f, rc.Y + MathF.Sin(ang) * reelR * 0.8f, rc.X - MathF.Cos(ang) * reelR * 0.8f, rc.Y - MathF.Sin(ang) * reelR * 0.8f, Color.FromArgb(200, 40, 42, 48), 2f);
+                        ds.FillCircle(rc, reelR, Color.FromArgb(180, 245, 246, 250));
+                        ds.FillCircle(rc, reelR * 0.42f, Color.FromArgb(220, 22, 24, 30));
+                        ds.DrawLine(rc.X + MathF.Cos(ang) * reelR * 0.78f, rc.Y + MathF.Sin(ang) * reelR * 0.78f, rc.X - MathF.Cos(ang) * reelR * 0.78f, rc.Y - MathF.Sin(ang) * reelR * 0.78f, Color.FromArgb(185, 40, 42, 48), 2f);
                     }
                 }
                 break;
 
             case 15: // 老电影胶卷
                 ds.Clear(opt.ThemeParams.BgTone == 0 ? Lighten(bg, 0.05f) : Color.FromArgb(255, 16, 16, 18));
+                ApplyBaseMat();
                 if (opt.CustomTextColor == null && opt.ThemeParams.BgTone != 0) { ink = Color.FromArgb(255, 248, 244, 234); muted = Color.FromArgb(170, 212, 200, 178); }
                 {
-                    float stripW = minS * 0.055f;
-                    ds.FillRectangle(0, 0, stripW, outH, Color.FromArgb(255, 28, 26, 24));
-                    ds.FillRectangle(outW - stripW, 0, stripW, outH, Color.FromArgb(255, 28, 26, 24));
+                    float stripW = minS * 0.048f;
                     for (float sy = minS * 0.02f; sy < outH; sy += minS * 0.055f)
                     {
-                        ds.FillRoundedRectangle(new Rect(stripW * 0.25, sy, stripW * 0.5, minS * 0.032), 2f, 2f, Color.FromArgb(255, 236, 230, 218));
-                        ds.FillRoundedRectangle(new Rect(outW - stripW * 0.75, sy, stripW * 0.5, minS * 0.032), 2f, 2f, Color.FromArgb(255, 236, 230, 218));
+                        ds.FillRoundedRectangle(new Rect(stripW * 0.24, sy, stripW * 0.48, minS * 0.030), 2f, 2f, Color.FromArgb(185, 236, 230, 218));
+                        ds.FillRoundedRectangle(new Rect(outW - stripW * 0.72, sy, stripW * 0.48, minS * 0.030), 2f, 2f, Color.FromArgb(185, 236, 230, 218));
                     }
-                    aBox = new Rect(aBox.X + stripW * 0.4f, aBox.Y, aBox.Width - stripW * 0.8f, aBox.Height);
-                    ShareCardStudioEngine.DrawFramedArtwork(device, ds, art, artRect, aBox, 2f, effOmega, isLive, 80);
+                    aBox = new Rect(aBox.X + stripW * 0.35f, aBox.Y, aBox.Width - stripW * 0.7f, aBox.Height);
+                    ShareCardStudioEngine.DrawFramedArtwork(device, ds, art, artRect, aBox, rad + 4f, effOmega, isLive, 64);
                 }
                 break;
 
-            case 16: // 博物馆展签
+            case 16: // 博物馆展签 (去除死板外卡纸方框，悬浮原画 + 极简策展微标)
                 ds.Clear(bg);
+                ApplyBaseMat();
                 {
-                    float bev = Math.Max(5f, minS * 0.01f);
-                    ds.FillRectangle(new Rect(aBox.X - bev, aBox.Y - bev, aBox.Width + bev * 2, aBox.Height + bev * 2), Color.FromArgb(255, 232, 227, 218));
-                    ShareCardStudioEngine.DrawFramedArtwork(device, ds, art, artRect, aBox, 0f, effOmega, isLive, 72);
-                    Rect plaque = new(tBox.X, outH - pad - minS * 0.06f, Math.Min(tBox.Width, minS * 0.42), minS * 0.048);
-                    ds.DrawRectangle(plaque, Color.FromArgb(80, ink.R, ink.G, ink.B), 1f);
-                    ShareCardStudioEngine.DrawMonoText(ds, $"EXHIBITION NO. {(opt.ThemeIndex + 1):00} · AURADISC ARCHIVE", new Rect(plaque.X + 8, plaque.Y + 6, plaque.Width - 16, plaque.Height - 12), muted, minS * 0.014f);
-                    tBox = new Rect(tBox.X, tBox.Y, tBox.Width, tBox.Height - minS * 0.07f);
+                    ShareCardStudioEngine.DrawFramedArtwork(device, ds, art, artRect, aBox, rad + minS * 0.008f, effOmega, isLive, 62);
+                    Rect plaque = new(tBox.X, outH - pad - minS * 0.055f, Math.Min(tBox.Width, minS * 0.44), minS * 0.042);
+                    ShareCardStudioEngine.DrawMonoText(ds, $"EXHIBITION NO. {(opt.ThemeIndex + 1):00} · AURADISC ARCHIVE", plaque, muted, minS * 0.014f);
+                    tBox = new Rect(tBox.X, tBox.Y, tBox.Width, tBox.Height - minS * 0.065f);
                 }
                 break;
 
             case 17: // 手账贴纸本
                 ds.Clear(bg);
+                ApplyBaseMat();
                 for (float gx = pad; gx < outW - pad; gx += minS * 0.04f)
-                    ds.DrawLine(gx, pad, gx, outH - pad, Color.FromArgb(22, ink.R, ink.G, ink.B), 1f);
+                    ds.DrawLine(gx, pad, gx, outH - pad, Color.FromArgb(20, ink.R, ink.G, ink.B), 1f);
                 for (float gy = pad; gy < outH - pad; gy += minS * 0.04f)
-                    ds.DrawLine(pad, gy, outW - pad, gy, Color.FromArgb(22, ink.R, ink.G, ink.B), 1f);
-                ShareCardStudioEngine.DrawFramedArtwork(device, ds, art, artRect, aBox, 4f, effOmega, isLive, 48);
-                Color tape = Color.FromArgb(145, accent.R, accent.G, accent.B);
-                ds.FillRectangle(new Rect(aBox.X - minS * 0.02f, aBox.Y - minS * 0.012f, minS * 0.08f, minS * 0.026f), tape);
-                ds.FillRectangle(new Rect(aBox.Right - minS * 0.06f, aBox.Bottom - minS * 0.014f, minS * 0.08f, minS * 0.026f), tape);
+                    ds.DrawLine(pad, gy, outW - pad, gy, Color.FromArgb(20, ink.R, ink.G, ink.B), 1f);
+                ShareCardStudioEngine.DrawFramedArtwork(device, ds, art, artRect, aBox, rad + 6f, effOmega, isLive, 44);
+                Color tape = Color.FromArgb(135, accent.R, accent.G, accent.B);
+                ds.FillRectangle(new Rect(aBox.X - minS * 0.018f, aBox.Y - minS * 0.010f, minS * 0.075f, minS * 0.022f), tape);
+                ds.FillRectangle(new Rect(aBox.Right - minS * 0.056f, aBox.Bottom - minS * 0.012f, minS * 0.075f, minS * 0.022f), tape);
                 break;
 
             case 18: // 霓虹灯牌夜
                 ds.Clear(Color.FromArgb(255, 10, 12, 18));
+                ApplyBaseMat();
                 if (opt.CustomTextColor == null) { ink = Color.FromArgb(255, 248, 252, 255); muted = Color.FromArgb(180, accent.R, accent.G, accent.B); }
-                ds.DrawRoundedRectangle(new Rect(pad * 0.45, pad * 0.45, outW - pad * 0.9, outH - pad * 0.9), rad + 6, rad + 6, Color.FromArgb(75, accent.R, accent.G, accent.B), Math.Max(4f, minS * 0.012f));
-                ds.DrawRoundedRectangle(new Rect(pad * 0.45, pad * 0.45, outW - pad * 0.9, outH - pad * 0.9), rad + 6, rad + 6, accent, Math.Max(1.5f, minS * 0.003f));
-                ShareCardStudioEngine.DrawFramedArtwork(device, ds, art, artRect, aBox, rad, effOmega, isLive, 85);
+                ds.DrawRoundedRectangle(new Rect(pad * 0.45, pad * 0.45, outW - pad * 0.9, outH - pad * 0.9), rad + 6, rad + 6, Color.FromArgb(62, accent.R, accent.G, accent.B), Math.Max(3.5f, minS * 0.010f));
+                ds.DrawRoundedRectangle(new Rect(pad * 0.45, pad * 0.45, outW - pad * 0.9, outH - pad * 0.9), rad + 6, rad + 6, accent, Math.Max(1.2f, minS * 0.0025f));
+                ShareCardStudioEngine.DrawFramedArtwork(device, ds, art, artRect, aBox, rad + minS * 0.012f, effOmega, isLive, 70);
                 break;
 
             case 19: // 典藏明信片
                 ds.Clear(bg);
-                ShareCardStudioEngine.DrawFramedArtwork(device, ds, art, artRect, aBox, rad, effOmega, isLive, 45);
+                ApplyBaseMat();
+                ShareCardStudioEngine.DrawFramedArtwork(device, ds, art, artRect, aBox, rad + minS * 0.01f, effOmega, isLive, 45);
                 {
-                    float stSz = minS * 0.072f;
-                    Rect stamp = new(outW - pad - stSz, pad, stSz, stSz * 1.22);
-                    ds.DrawRectangle(stamp, Color.FromArgb(140, accent.R, accent.G, accent.B), Math.Max(1.2f, minS * 0.002f));
-                    ds.DrawCircle(new Vector2((float)stamp.X - stSz * 0.25f, (float)stamp.Y + stSz * 0.55f), stSz * 0.42f, Color.FromArgb(110, ink.R, ink.G, ink.B), 1.2f);
+                    float stSz = minS * 0.068f;
+                    Rect stamp = new(outW - pad - stSz, pad, stSz, stSz * 1.20);
+                    ds.DrawRectangle(stamp, Color.FromArgb(125, accent.R, accent.G, accent.B), Math.Max(1.2f, minS * 0.002f));
+                    ds.DrawCircle(new Vector2((float)stamp.X - stSz * 0.25f, (float)stamp.Y + stSz * 0.55f), stSz * 0.40f, Color.FromArgb(95, ink.R, ink.G, ink.B), 1.2f);
                 }
                 break;
 
             case 20: // 文艺书签卡
                 ds.Clear(bg);
+                ApplyBaseMat();
                 {
                     Vector2 hole = new(outW * 0.5f, pad * 0.65f);
-                    ds.DrawCircle(hole, minS * 0.018f, accent, Math.Max(2f, minS * 0.004f));
-                    ds.DrawLine(hole.X, hole.Y - minS * 0.02f, hole.X, 0, accent, Math.Max(3f, minS * 0.008f));
-                    ShareCardStudioEngine.DrawFramedArtwork(device, ds, art, artRect, aBox, rad, effOmega, isLive, 50);
+                    ds.DrawCircle(hole, minS * 0.016f, accent, Math.Max(1.8f, minS * 0.0035f));
+                    ds.DrawLine(hole.X, hole.Y - minS * 0.018f, hole.X, 0, accent, Math.Max(2.5f, minS * 0.006f));
+                    ShareCardStudioEngine.DrawFramedArtwork(device, ds, art, artRect, aBox, rad + minS * 0.012f, effOmega, isLive, 48);
                 }
                 break;
 
-            case 21: // 黑胶试听台
+            case 21: // 黑胶试听台 (彻底抠出圆形旋转唱片直接浮于材质卡片之上，零黑色方框!)
                 ds.Clear(bg);
+                ApplyBaseMat();
                 {
-                    float discR = (float)Math.Min(aBox.Width, aBox.Height) * 0.48f;
+                    float discR = (float)Math.Min(aBox.Width, aBox.Height) * 0.49f;
                     Vector2 dc = new((float)(aBox.X + aBox.Width * 0.5), (float)(aBox.Y + aBox.Height * 0.5));
                     DrawMeltedCoverCdDisc(device, ds, dc, discR, (float)(effPhase * Math.PI * 2.0), art, artRect, accent);
-                    Vector2 pivot = new(dc.X + discR * 0.96f, dc.Y - discR * 0.72f);
-                    ds.FillCircle(pivot, discR * 0.10f, Color.FromArgb(200, 210, 214, 224));
-                    ds.DrawLine(pivot, dc + new Vector2(discR * 0.36f, discR * 0.42f), Color.FromArgb(220, 224, 228, 236), Math.Max(2f, minS * 0.006f));
+                    Vector2 pivot = new(dc.X + discR * 0.92f, dc.Y - discR * 0.72f);
+                    ds.FillCircle(pivot, discR * 0.095f, Color.FromArgb(215, 220, 224, 232));
+                    ds.DrawLine(pivot, dc + new Vector2(discR * 0.34f, discR * 0.40f), Color.FromArgb(230, 232, 236, 244), Math.Max(2f, minS * 0.0055f));
                 }
                 break;
 
             case 22: // 数字终端屏
                 ds.Clear(Color.FromArgb(255, 11, 14, 18));
+                ApplyBaseMat();
                 if (opt.CustomTextColor == null) { ink = Color.FromArgb(255, 168, 255, 198); muted = Color.FromArgb(165, 120, 210, 156); }
-                ds.DrawRectangle(new Rect(pad * 0.5, pad * 0.5, outW - pad, outH - pad), Color.FromArgb(120, 120, 240, 168), 1.4f);
-                ShareCardStudioEngine.DrawFramedArtwork(device, ds, art, artRect, aBox, 0f, effOmega, isLive, 0);
+                ShareCardStudioEngine.DrawFramedArtwork(device, ds, art, artRect, aBox, rad + minS * 0.008f, effOmega, isLive, 42);
                 break;
 
             default: // 23: 水彩晕染笺
                 ds.Clear(bg);
+                ApplyBaseMat();
                 using (var wc = new CanvasRadialGradientBrush(device, Color.FromArgb(72, accent.R, accent.G, accent.B), Color.FromArgb(0, bg.R, bg.G, bg.B))
                 {
                     Center = new Vector2(outW * 0.3f, outH * 0.3f),
@@ -391,19 +394,19 @@ public static class ExtendedThemesEngine
                 {
                     ds.FillRectangle(0, 0, outW, outH, wc);
                 }
-                ShareCardStudioEngine.DrawFramedArtwork(device, ds, art, artRect, aBox, rad + minS * 0.01f, effOmega, isLive, 40);
+                ShareCardStudioEngine.DrawFramedArtwork(device, ds, art, artRect, aBox, rad + minS * 0.014f, effOmega, isLive, 42);
                 break;
         }
 
+        // Single clean track masthead (fixed duplicate title bug!)
         if (themeIdx != 13)
         {
-            float mastH = minS * 0.078f;
+            float mastH = minS * 0.076f;
             ShareCardStudioEngine.DrawMinimalTrackMasthead(device, ds, new Rect(tBox.X, tBox.Y, tBox.Width, mastH), null, opt, ink, muted, isLive);
-            tBox = new Rect(tBox.X, tBox.Y + mastH + minS * 0.012f, tBox.Width, Math.Max(40.0, tBox.Height - mastH - minS * 0.012f));
+            return new Rect(tBox.X, tBox.Y + mastH + minS * 0.016f, tBox.Width, Math.Max(60f, tBox.Height - mastH - minS * 0.016f));
         }
 
-        ShareCardStudioEngine.DrawMinimalTrackMasthead(device, ds, new Rect(tBox.X, tBox.Y, tBox.Width, minS * 0.075f), null, opt, ink, muted, isLive);
-        return new Rect(tBox.X, tBox.Y + minS * 0.09f, tBox.Width, Math.Max(60f, tBox.Height - minS * 0.09f));
+        return new Rect(tBox.X, tBox.Y, tBox.Width, Math.Max(60f, tBox.Height));
     }
 
     private static Color Darken(Color c, float f) =>

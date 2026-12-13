@@ -72,11 +72,12 @@ fn aces_filmic(x_in: vec3<f32>) -> vec3<f32> {
 }
 
 fn sample_studio_env(r: vec3<f32>, roughness: f32) -> vec3<f32> {
-    let top_softbox = smoothstep(0.32, 0.92, r.y) * (1.28 - roughness * 0.58);
-    let side_strip = smoothstep(0.52, 0.94, abs(r.x)) * smoothstep(-0.2, 0.65, r.z) * 0.68;
-    let horizon = exp(-abs(r.y) * 3.5) * 0.30;
-    let base_env = vec3<f32>(0.12, 0.14, 0.19) + vec3<f32>(0.96, 0.98, 1.0) * (top_softbox + side_strip + horizon);
-    return base_env + u.album_tint_color.rgb * smoothstep(0.2, 0.9, -r.x) * 0.26;
+    let top_softbox = smoothstep(0.28, 0.90, r.y) * (1.42 - roughness * 0.60);
+    let side_strip = smoothstep(0.46, 0.92, abs(r.x)) * smoothstep(-0.2, 0.72, r.z) * 0.82;
+    let key_gleam = pow(max(dot(r, normalize(vec3<f32>(0.42, 0.68, 0.60))), 0.0), mix(24.0, 4.0, roughness)) * 0.95;
+    let horizon = exp(-abs(r.y) * 3.2) * 0.34;
+    let base_env = vec3<f32>(0.14, 0.16, 0.22) + vec3<f32>(0.97, 0.985, 1.0) * (top_softbox + side_strip + horizon + key_gleam);
+    return base_env + u.album_tint_color.rgb * smoothstep(0.15, 0.92, -r.x) * 0.32;
 }
 
 @fragment

@@ -88,6 +88,8 @@ public sealed partial class SongShareDialog : ContentDialog
     private Button? _btnCycleFx;
     private Button? _btnCycleSurface;
     private Button? _btnToggleAvoidCover;
+    private Button? _btnToggleSkipCoverMat;
+    private bool _skipCoverMaterial;
     private Button? _btnCycleQr;
     private Grid? _songRootGrid;
     private Grid? _songFxOverlayHost;
@@ -190,6 +192,7 @@ public sealed partial class SongShareDialog : ContentDialog
         _btnCycleFx = root.FindName("BtnSongCycleFx") as Button;
         _btnCycleSurface = root.FindName("BtnSongCycleSurface") as Button;
         _btnToggleAvoidCover = root.FindName("BtnSongToggleAvoidCover") as Button;
+        _btnToggleSkipCoverMat = root.FindName("BtnSongToggleSkipCoverMat") as Button;
         _btnCycleQr = root.FindName("BtnSongCycleQr") as Button;
         _songRootGrid = root.FindName("SongShareRoot") as Grid;
         _songFxOverlayHost = root.FindName("SongFxOverlayHost") as Grid;
@@ -282,6 +285,14 @@ public sealed partial class SongShareDialog : ContentDialog
                 RefreshUiStates();
             };
         }
+        if (_btnToggleSkipCoverMat != null)
+        {
+            _btnToggleSkipCoverMat.Click += (_, _) =>
+            {
+                _skipCoverMaterial = !_skipCoverMaterial;
+                RefreshUiStates();
+            };
+        }
         if (_btnCycleSurface != null)
         {
             _btnCycleSurface.Click += (_, _) =>
@@ -293,6 +304,10 @@ public sealed partial class SongShareDialog : ContentDialog
         if (_btnToggleAvoidCover != null)
         {
             SetPillActive(_btnToggleAvoidCover, _fxParams.AvoidCover);
+        }
+        if (_btnToggleSkipCoverMat != null)
+        {
+            SetPillActive(_btnToggleSkipCoverMat, _skipCoverMaterial);
         }
         if (_btnCycleQr != null)
         {
@@ -402,6 +417,10 @@ public sealed partial class SongShareDialog : ContentDialog
         {
             SetPillActive(_btnToggleAvoidCover, _fxParams.AvoidCover);
         }
+        if (_btnToggleSkipCoverMat != null)
+        {
+            SetPillActive(_btnToggleSkipCoverMat, _skipCoverMaterial);
+        }
         if (_btnCycleQr != null)
         {
             _btnCycleQr.Content = _qrPlatformIdx switch
@@ -442,30 +461,20 @@ public sealed partial class SongShareDialog : ContentDialog
             int idx = i;
             var spec = ShareCardStudioEngine.OpticalFxSpecs[i];
             bool sel = idx == _fxIdx;
-            var stack = new StackPanel { Spacing = 2, HorizontalAlignment = HorizontalAlignment.Center };
-            stack.Children.Add(new TextBlock
-            {
-                Text = spec.Label,
-                FontSize = 12,
-                FontWeight = sel ? FontWeights.Bold : FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(Colors.White),
-                TextAlignment = TextAlignment.Center,
-            });
-            stack.Children.Add(new TextBlock
-            {
-                Text = spec.Sub,
-                FontSize = 10,
-                Foreground = new SolidColorBrush(Color.FromArgb(195, 255, 255, 255)),
-                TextAlignment = TextAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-            });
             var btn = new Button
             {
-                Content = stack,
+                Content = new TextBlock
+                {
+                    Text = spec.Label,
+                    FontSize = 12,
+                    FontWeight = sel ? FontWeights.Bold : FontWeights.SemiBold,
+                    Foreground = new SolidColorBrush(Colors.White),
+                    TextAlignment = TextAlignment.Center,
+                },
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Center,
-                Padding = new Thickness(12, 6, 12, 6),
-                CornerRadius = new CornerRadius(14),
+                Padding = new Thickness(8, 5, 8, 5),
+                CornerRadius = new CornerRadius(12),
                 BorderThickness = new Thickness(0),
                 Background = new SolidColorBrush(sel ? Color.FromArgb(72, 255, 255, 255) : Colors.Transparent),
             };
@@ -487,7 +496,7 @@ public sealed partial class SongShareDialog : ContentDialog
         double hostW = Math.Max(320.0, _songRootGrid?.ActualWidth ?? 960.0);
         double hostH = Math.Max(300.0, _songRootGrid?.ActualHeight ?? 540.0);
         var pt = _btnCycleFx.TransformToVisual(coordRoot).TransformPoint(new Windows.Foundation.Point(0, 0));
-        double menuW = 264.0;
+        double menuW = 136.0;
         double estH = 310.0;
         double left = Math.Clamp(pt.X, 6.0, Math.Max(6.0, hostW - menuW - 6.0));
         double top = (hostH - (pt.Y + _btnCycleFx.ActualHeight + 6.0) >= estH)
@@ -584,6 +593,7 @@ public sealed partial class SongShareDialog : ContentDialog
             FxParams = _fxParams.Clone(),
             CoverMode = _preferMotionStream ? ShareCoverSourceMode.MotionStreamPreferred : ShareCoverSourceMode.StaticLosslessOnly,
             SurfaceFinish = finish,
+            SkipCoverMaterial = _skipCoverMaterial,
             QrUrl = qrUrl,
             QrPlatformLabel = _isGiftCapsuleMode && !string.IsNullOrEmpty(_sealedGiftId) ? $"GIFT #{_sealedGiftId}" : qrLabel,
             PositionSec = _positionSec,
@@ -938,11 +948,17 @@ public sealed partial class SongShareDialog : ContentDialog
                     if (CoverStatusText != null) CoverStatusText.Text = msg;
                 }));
 
-            if (CoverStatusText != null) CoverStatusText.Text = $"已导出实况照片：{jpgPath} + {Path.GetFileName(movPath)}";
+            DispatcherQueue?.TryEnqueue(() =>
+            {
+                if (CoverStatusText != null) CoverStatusText.Text = $"已导出实况照片：{jpgPath} + {Path.GetFileName(movPath)}";
+            });
         }
         catch (Exception ex)
         {
-            if (CoverStatusText != null) CoverStatusText.Text = $"实况照片导出失败：{ex.Message}";
+            DispatcherQueue?.TryEnqueue(() =>
+            {
+                if (CoverStatusText != null) CoverStatusText.Text = $"实况照片导出失败：{ex.Message}";
+            });
         }
         finally
         {

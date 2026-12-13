@@ -152,7 +152,17 @@ public sealed partial class SettingsDialog : ContentDialog
     private string _lyricColorTag = "auto";
     private string _lyricScrollAnimTag = "spring";
     private string _lyricActiveAnimTag = "pop";
+    private double _lyricFontScale = 1.0;
+    private string _lyricAlignTag = "left";
     private string _feedbackTypeTag = "bug";
+
+    private static readonly (string Tag, string Label)[] LyricAlignOptions =
+    {
+        ("left", "左对齐"),
+        ("center", "居中对齐"),
+        ("right", "右对齐"),
+        ("justify", "两端对齐"),
+    };
 
     private Grid? _settingsRootGrid;
     private Grid? _settingsDropdownOverlayHost;
@@ -164,6 +174,9 @@ public sealed partial class SettingsDialog : ContentDialog
     private TextBlock? _txtDropLyricColor;
     private TextBlock? _txtDropLyricScrollAnim;
     private TextBlock? _txtDropLyricActiveAnim;
+    private TextBlock? _txtDropLyricAlign;
+    private TextBlock? _txtLyricFontScale;
+    private Slider? _lyricFontSizeSlider;
     private TextBlock? _txtDropFeedbackType;
 
     public bool ConvertToSimplified => T2sToggle?.IsOn ?? true;
@@ -254,6 +267,9 @@ public sealed partial class SettingsDialog : ContentDialog
             _txtDropLyricColor = root.FindName("TxtDropLyricColor") as TextBlock;
             _txtDropLyricScrollAnim = root.FindName("TxtDropLyricScrollAnim") as TextBlock;
             _txtDropLyricActiveAnim = root.FindName("TxtDropLyricActiveAnim") as TextBlock;
+            _txtDropLyricAlign = root.FindName("TxtDropLyricAlign") as TextBlock;
+            _txtLyricFontScale = root.FindName("TxtLyricFontScale") as TextBlock;
+            _lyricFontSizeSlider = root.FindName("LyricFontSizeSlider") as Slider;
             _txtDropFeedbackType = root.FindName("TxtDropFeedbackType") as TextBlock;
 
             if (_settingsDropdownOverlayHost != null)
@@ -287,7 +303,7 @@ public sealed partial class SettingsDialog : ContentDialog
                 SyncSettingsDropdownLabels();
                 if (!_initializing)
                 {
-                    (Application.Current as App)?.ApplyLyricStyle(SelectedLyricFont, SelectedLyricColor, SelectedLyricScrollAnim, SelectedLyricActiveAnim, SelectedLyricLatinFont);
+                    (Application.Current as App)?.ApplyLyricStyle(SelectedLyricFont, SelectedLyricColor, SelectedLyricScrollAnim, SelectedLyricActiveAnim, SelectedLyricLatinFont, _lyricFontScale, _lyricAlignTag);
                     SaveConfig();
                 }
             }
@@ -302,6 +318,21 @@ public sealed partial class SettingsDialog : ContentDialog
                 bScr.Click += (_, _) => OpenSettingsDropdown("scroll", wScr, LyricScrollAnimOptions, _lyricScrollAnimTag, tag => { _lyricScrollAnimTag = tag; NotifyLyricStyleChanged(); });
             if (root.FindName("BtnDropLyricActiveAnim") is Button bAct && root.FindName("DropWrapLyricActiveAnim") is FrameworkElement wAct)
                 bAct.Click += (_, _) => OpenSettingsDropdown("active", wAct, LyricActiveAnimOptions, _lyricActiveAnimTag, tag => { _lyricActiveAnimTag = tag; NotifyLyricStyleChanged(); });
+            if (root.FindName("BtnDropLyricAlign") is Button bAlign && root.FindName("DropWrapLyricAlign") is FrameworkElement wAlign)
+                bAlign.Click += (_, _) => OpenSettingsDropdown("align", wAlign, LyricAlignOptions, _lyricAlignTag, tag => { _lyricAlignTag = tag; NotifyLyricStyleChanged(); });
+            if (_lyricFontSizeSlider != null)
+            {
+                _lyricFontSizeSlider.ValueChanged += (_, args) =>
+                {
+                    _lyricFontScale = Math.Clamp(args.NewValue / 100.0, 0.75, 1.55);
+                    if (_txtLyricFontScale != null) _txtLyricFontScale.Text = $"{Math.Round(_lyricFontScale * 100)}%";
+                    if (!_initializing)
+                    {
+                        (Application.Current as App)?.ApplyLyricStyle(SelectedLyricFont, SelectedLyricColor, SelectedLyricScrollAnim, SelectedLyricActiveAnim, SelectedLyricLatinFont, _lyricFontScale, _lyricAlignTag);
+                        ScheduleAutoSave();
+                    }
+                };
+            }
             if (root.FindName("BtnDropFeedbackType") is Button bFbType && root.FindName("DropWrapFeedbackType") is FrameworkElement wFbType)
                 bFbType.Click += (_, _) => OpenSettingsDropdown("fbtype", wFbType, FeedbackTypeOptions, _feedbackTypeTag, tag => { _feedbackTypeTag = tag; SyncSettingsDropdownLabels(); });
 
@@ -1793,6 +1824,9 @@ public sealed partial class SettingsDialog : ContentDialog
         if (_txtDropLyricColor != null) _txtDropLyricColor.Text = ResolveOptionLabel(LyricColorOptions, _lyricColorTag);
         if (_txtDropLyricScrollAnim != null) _txtDropLyricScrollAnim.Text = ResolveOptionLabel(LyricScrollAnimOptions, _lyricScrollAnimTag);
         if (_txtDropLyricActiveAnim != null) _txtDropLyricActiveAnim.Text = ResolveOptionLabel(LyricActiveAnimOptions, _lyricActiveAnimTag);
+        if (_txtDropLyricAlign != null) _txtDropLyricAlign.Text = ResolveOptionLabel(LyricAlignOptions, _lyricAlignTag);
+        if (_txtLyricFontScale != null) _txtLyricFontScale.Text = $"{Math.Round(_lyricFontScale * 100)}%";
+        if (_lyricFontSizeSlider != null) _lyricFontSizeSlider.Value = Math.Clamp(Math.Round(_lyricFontScale * 100), 75, 155);
         if (_txtDropFeedbackType != null) _txtDropFeedbackType.Text = ResolveOptionLabel(FeedbackTypeOptions, _feedbackTypeTag);
     }
 
@@ -1894,6 +1928,8 @@ public sealed partial class SettingsDialog : ContentDialog
             }
             if (r.TryGetProperty("lyric_scroll_anim", out var ls) && !string.IsNullOrWhiteSpace(ls.GetString())) _lyricScrollAnimTag = ls.GetString()!;
             if (r.TryGetProperty("lyric_active_anim", out var la) && !string.IsNullOrWhiteSpace(la.GetString())) _lyricActiveAnimTag = la.GetString()!;
+            if (r.TryGetProperty("lyric_font_scale", out var lfs) && lfs.TryGetDouble(out double dLfs)) _lyricFontScale = Math.Clamp(dLfs, 0.75, 1.55);
+            if (r.TryGetProperty("lyric_text_align", out var lta) && !string.IsNullOrWhiteSpace(lta.GetString())) _lyricAlignTag = lta.GetString()!;
 
             if (r.TryGetProperty("auto_check_updates", out var acu) && (acu.ValueKind == JsonValueKind.True || acu.ValueKind == JsonValueKind.False))
                 AtriumGlassSettings.AutoCheckUpdates = acu.GetBoolean();
@@ -1938,6 +1974,8 @@ public sealed partial class SettingsDialog : ContentDialog
             obj["lyric_color"] = SelectedLyricColor;
             obj["lyric_scroll_anim"] = SelectedLyricScrollAnim;
             obj["lyric_active_anim"] = SelectedLyricActiveAnim;
+            obj["lyric_font_scale"] = _lyricFontScale;
+            obj["lyric_text_align"] = _lyricAlignTag;
             obj["webdav_url"] = url;
 
             obj["glass_preset"] = _draftMainMaterial.Preset;
@@ -1981,7 +2019,7 @@ public sealed partial class SettingsDialog : ContentDialog
         });
 
         (Application.Current as App)?.ApplyIslandGlassMode("dxgi_refract");
-        (Application.Current as App)?.ApplyLyricStyle(SelectedLyricFont, SelectedLyricColor, SelectedLyricScrollAnim, SelectedLyricActiveAnim, SelectedLyricLatinFont);
+        (Application.Current as App)?.ApplyLyricStyle(SelectedLyricFont, SelectedLyricColor, SelectedLyricScrollAnim, SelectedLyricActiveAnim, SelectedLyricLatinFont, _lyricFontScale, _lyricAlignTag);
     }
 
     private UpdateReleaseInfo? _discoveredUpdate;

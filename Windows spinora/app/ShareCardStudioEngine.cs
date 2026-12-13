@@ -81,6 +81,7 @@ public sealed class LyricCardRenderOptions
     public Color? CustomTextColor { get; set; }
     public ShareCoverSourceMode CoverMode { get; set; } = ShareCoverSourceMode.MotionStreamPreferred;
     public ShareSurfaceFinish SurfaceFinish { get; set; } = ShareSurfaceFinish.CottonRag300g;
+    public bool SkipCoverMaterial { get; set; }
     public bool HierarchicalFocus { get; set; } = true;
     public bool ShowTimecode { get; set; } = true;
     public bool ShowPaletteStrip { get; set; }
@@ -102,6 +103,7 @@ public sealed class SongCardRenderOptions
     public OpticalFxParams FxParams { get; set; } = new();
     public ShareCoverSourceMode CoverMode { get; set; } = ShareCoverSourceMode.MotionStreamPreferred;
     public ShareSurfaceFinish SurfaceFinish { get; set; } = ShareSurfaceFinish.CottonRag300g;
+    public bool SkipCoverMaterial { get; set; }
     public string? QrUrl { get; set; }
     public string QrPlatformLabel { get; set; } = "SCAN TO LISTEN";
     public double PositionSec { get; set; } = 84;
@@ -157,6 +159,18 @@ public sealed class MotionCoverStreamSession : IDisposable
     {
         try
         {
+            // Fast-path: check local verified MP4 motion cover cache FIRST for instant <10ms zero-network decode!
+            if (string.IsNullOrWhiteSpace(streamUrl) && !string.IsNullOrWhiteSpace(title))
+            {
+                string? localCachedMp4 = MediaCacheManager.TryGetCachedMotionVideo(title, artist, album)?.LocalMp4Path;
+                if (!string.IsNullOrWhiteSpace(localCachedMp4) && File.Exists(localCachedMp4))
+                {
+                    streamUrl = new Uri(localCachedMp4).AbsoluteUri;
+                    isHls = false;
+                    ActiveSourceLabel = "本地动态缓存";
+                }
+            }
+
             if (string.IsNullOrWhiteSpace(streamUrl) && !string.IsNullOrWhiteSpace(title))
             {
                 string pref = AtriumGlassSettings.MotionCoverSource;
@@ -177,7 +191,7 @@ public sealed class MotionCoverStreamSession : IDisposable
                     }
                 }
             }
-            else if (!string.IsNullOrWhiteSpace(streamUrl))
+            else if (!string.IsNullOrWhiteSpace(streamUrl) && string.IsNullOrWhiteSpace(ActiveSourceLabel))
             {
                 ActiveSourceLabel = streamUrl.Contains(".m3u8", StringComparison.OrdinalIgnoreCase) ? "Apple Music Motion" : "TIDAL Motion";
             }
@@ -194,6 +208,13 @@ public sealed class MotionCoverStreamSession : IDisposable
                 if (ams.Status == AdaptiveMediaSourceCreationStatus.Success && ams.MediaSource != null)
                 {
                     adaptiveSrc = ams.MediaSource;
+                    // Lock HLS to highest available HD bitrate immediately so frame 1 is never blurry 360p!
+                    if (adaptiveSrc.AvailableBitrates.Count > 0)
+                    {
+                        uint maxBr = adaptiveSrc.AvailableBitrates.Max();
+                        adaptiveSrc.InitialBitrate = maxBr;
+                        adaptiveSrc.DesiredMinBitrate = maxBr;
+                    }
                     mediaSource = MediaSource.CreateFromAdaptiveMediaSource(adaptiveSrc);
                 }
                 else
@@ -911,11 +932,9 @@ public static class ShareCardStudioEngine
             }
 
             // Premium 18-Preset Win2D Visual FX Layer (with Cover Avoidance & Sub-page Parameters)
+            // Note: PBR Card Surface Material is now fused INTO the card base layer BEFORE covers & lyrics!
             Rect? coverAvoid = ResolveCoverAvoidRect(outW, outH, isSongCard: false, opt.ThemeIndex);
             PremiumVisualFxEngine.RenderFx(device, ds, outW, outH, phase, opt.FxIndex, inkPrimary, swatches[1], opt.FxParams, coverAvoid, lyricBox);
-
-            // Tactile Surface Grain / Cotton Rag / Linen Finish
-            ApplySurfaceFinish(device, ds, outW, outH, phase, opt.SurfaceFinish, opt.FxIndex == 10);
 
             ds.Transform = savedXf;
 
@@ -1010,7 +1029,6 @@ public static class ShareCardStudioEngine
                 : Color.FromArgb(255, 24, 24, 28);
             Rect? coverAvoid = opt.IsGiftCapsule ? null : ResolveCoverAvoidRect(outW, outH, isSongCard: true, opt.StyleIndex);
             PremiumVisualFxEngine.RenderFx(device, ds, outW, outH, phase, opt.FxIndex, fxInk, swatches[1], opt.FxParams, coverAvoid, null);
-            ApplySurfaceFinish(device, ds, outW, outH, phase, opt.SurfaceFinish, opt.FxIndex == 10);
 
             if (isPreview && roundGeom != null)
             {
@@ -1059,6 +1077,8 @@ public static class ShareCardStudioEngine
     private static extern bool GetSaveFileNameW(ref OPENFILENAMEW lpofn);
 
     private static readonly object _win2dExportLock = new();
+    /// <summary>True while background MP4/LivePhoto video export is using the shared Win2D device, pausing UI-thread shader ticks to prevent D2D1 race crashes.</summary>
+    public static volatile bool IsExportingVideo;
 
     /// <summary>
     /// Opens a native Windows Save File dialog for exporting PNG images or MP4 videos.
@@ -1073,7 +1093,7 @@ public static class ShareCardStudioEngine
     {
         IntPtr mainHwnd = (Microsoft.UI.Xaml.Application.Current as App)?.MainWindowHandle ?? IntPtr.Zero;
         IntPtr fgHwnd = GetForegroundWindow();
-        IntPtr hwnd = fgHwnd != IntPtr.Zero ? fgHwnd : mainHwnd;
+        IntPtr hwnd = mainHwnd != IntPtr.Zero ? mainHwnd : fgHwnd;
         string cleanExt = extensionWithDot.StartsWith('.') ? extensionWithDot : "." + extensionWithDot;
         string extNoDot = cleanExt.TrimStart('.');
 
@@ -1195,7 +1215,11 @@ public static class ShareCardStudioEngine
             }
         }
 
-        if (!skipMotionWaitAndPause) motionSession?.SetExportPaused(true);
+        if (!skipMotionWaitAndPause)
+        {
+            IsExportingVideo = true;
+            motionSession?.SetExportPaused(true);
+        }
         try
         {
             var device = CanvasDevice.GetSharedDevice();
@@ -1360,7 +1384,11 @@ public static class ShareCardStudioEngine
         }
         finally
         {
-            if (!skipMotionWaitAndPause) motionSession?.SetExportPaused(false);
+            if (!skipMotionWaitAndPause)
+            {
+                motionSession?.SetExportPaused(false);
+                IsExportingVideo = false;
+            }
         }
     }
 
@@ -1402,6 +1430,7 @@ public static class ShareCardStudioEngine
             }
         }
 
+        IsExportingVideo = true;
         motionSession?.SetExportPaused(true);
         try
         {
@@ -1450,6 +1479,7 @@ public static class ShareCardStudioEngine
         finally
         {
             motionSession?.SetExportPaused(false);
+            IsExportingVideo = false;
             try { if (File.Exists(tempMp4)) File.Delete(tempMp4); } catch { }
         }
     }
@@ -1562,6 +1592,7 @@ public static class ShareCardStudioEngine
         float minS = Math.Min(outW, outH);
         Color matteBg = DarkenColor(swatches[0], 0.22f);
         ds.Clear(matteBg);
+        ApplyCardBaseMaterial(device, ds, outW, outH, omega / (Math.PI * 2.0), opt.SurfaceFinish, opt.FxIndex == 10);
 
         float pad = minS * 0.068f;
         if (wide || (!tall && outW >= outH))
@@ -1601,6 +1632,7 @@ public static class ShareCardStudioEngine
         float minS = Math.Min(outW, outH);
         // Authentic Zurich International Typographic Style warm archival paper
         ds.Clear(Color.FromArgb(255, 243, 240, 232));
+        ApplyCardBaseMaterial(device, ds, outW, outH, omega / (Math.PI * 2.0), opt.SurfaceFinish, opt.FxIndex == 10);
 
         float m = minS * 0.056f;
         float hair = Math.Max(1f, minS * 0.0015f);
@@ -1662,6 +1694,7 @@ public static class ShareCardStudioEngine
         float minS = Math.Min(outW, outH);
         Color paper = Color.FromArgb(255, 24, 23, 22); // Deep warm gallery charcoal
         ds.Clear(paper);
+        ApplyCardBaseMaterial(device, ds, outW, outH, omega / (Math.PI * 2.0), opt.SurfaceFinish, opt.FxIndex == 10);
 
         float pad = minS * 0.072f;
         if (wide)
@@ -1703,6 +1736,7 @@ public static class ShareCardStudioEngine
     {
         float minS = Math.Min(outW, outH);
         ds.Clear(Color.FromArgb(255, 246, 244, 239)); // Warm studio proof paper
+        ApplyCardBaseMaterial(device, ds, outW, outH, omega / (Math.PI * 2.0), opt.SurfaceFinish, opt.FxIndex == 10);
 
         float m = minS * 0.052f;
         DrawCropMarks(ds, new Rect(m, m, outW - m * 2, outH - m * 2), minS * 0.022f, muted, Math.Max(1f, minS * 0.0016f));
@@ -1750,6 +1784,7 @@ public static class ShareCardStudioEngine
         float minS = Math.Min(outW, outH);
         Color darkTable = DarkenColor(swatches[0], 0.18f);
         ds.Clear(darkTable);
+        ApplyCardBaseMaterial(device, ds, outW, outH, phase, opt.SurfaceFinish, opt.FxIndex == 10);
         using (var spot = new CanvasRadialGradientBrush(device, Color.FromArgb(62, swatches[1].R, swatches[1].G, swatches[1].B), Color.FromArgb(0, darkTable.R, darkTable.G, darkTable.B))
         {
             Center = new Vector2(outW * (wide ? 0.28f : 0.42f), outH * (wide ? 0.50f : 0.28f)),
@@ -1807,6 +1842,7 @@ public static class ShareCardStudioEngine
         float minS = Math.Min(outW, outH);
         Color studioBg = Color.FromArgb(255, 22, 24, 30);
         ds.Clear(studioBg);
+        ApplyCardBaseMaterial(device, ds, outW, outH, omega / (Math.PI * 2.0), opt.SurfaceFinish, opt.FxIndex == 10);
         using (var rim = new CanvasRadialGradientBrush(device, Color.FromArgb(46, swatches[1].R, swatches[1].G, swatches[1].B), Color.FromArgb(0, 22, 24, 30))
         {
             Center = new Vector2(outW * (wide ? 0.26f : 0.50f), outH * (wide ? 0.50f : 0.28f)),
@@ -1857,6 +1893,7 @@ public static class ShareCardStudioEngine
         float minS = Math.Min(outW, outH);
         // Authentic warm cotton baryta darkroom contact sheet paper
         ds.Clear(Color.FromArgb(255, 248, 244, 236));
+        ApplyCardBaseMaterial(device, ds, outW, outH, omega / (Math.PI * 2.0), opt.SurfaceFinish, opt.FxIndex == 10);
         if (opt.CustomTextColor == null)
         {
             ink = Color.FromArgb(255, 30, 27, 24);
@@ -1896,6 +1933,7 @@ public static class ShareCardStudioEngine
     {
         float minS = Math.Min(outW, outH);
         ds.Clear(Color.FromArgb(255, 29, 30, 33)); // Dark desk backdrop under receipt paper
+        ApplyCardBaseMaterial(device, ds, outW, outH, omega / (Math.PI * 2.0), opt.SurfaceFinish, opt.FxIndex == 10);
 
         float paperW = wide ? outW * 0.86f : outW * 0.88f;
         float paperH = outH * 0.90f;
@@ -1967,6 +2005,7 @@ public static class ShareCardStudioEngine
         float minS = Math.Min(outW, outH);
         Color risoPaper = Color.FromArgb(255, 245, 239, 226); // Uncoated soy-ink zine stock
         ds.Clear(risoPaper);
+        ApplyCardBaseMaterial(device, ds, outW, outH, omega / (Math.PI * 2.0), opt.SurfaceFinish, opt.FxIndex == 10);
 
         // Two bold Risograph spot inks derived from album palette (e.g. Cobalt Blue + Fluorescent Coral)
         Color inkA = BoostRisographInk(swatches[0], dark: true);
@@ -2018,6 +2057,7 @@ public static class ShareCardStudioEngine
         float minS = Math.Min(outW, outH);
         Color linenBg = DarkenColor(opt.Palette.AmbientTopLeft, 0.16f);
         ds.Clear(linenBg);
+        ApplyCardBaseMaterial(device, ds, outW, outH, omega / (Math.PI * 2.0), opt.SurfaceFinish, opt.FxIndex == 10);
 
         Color champagne = Color.FromArgb(232, 218, 192, 142);
         Color champagneDim = Color.FromArgb(115, 218, 192, 142);
@@ -2072,6 +2112,7 @@ public static class ShareCardStudioEngine
         float minS = Math.Min(outW, outH);
         Color baseDark = DarkenColor(swatches[0], 0.18f);
         ds.Clear(baseDark);
+        ApplyCardBaseMaterial(device, ds, outW, outH, phase, opt.SurfaceFinish, opt.FxIndex == 10);
         using (var spot = new CanvasRadialGradientBrush(device, Color.FromArgb(58, swatches[1].R, swatches[1].G, swatches[1].B), Color.FromArgb(0, baseDark.R, baseDark.G, baseDark.B))
         {
             Center = new Vector2(outW * 0.45f, outH * 0.30f),
@@ -2163,6 +2204,7 @@ public static class ShareCardStudioEngine
     {
         float minS = Math.Min(outW, outH);
         ds.Clear(Color.FromArgb(255, 244, 241, 234));
+        ApplyCardBaseMaterial(device, ds, outW, outH, omega / (Math.PI * 2.0), opt.SurfaceFinish, opt.FxIndex == 10);
         Color ink = Color.FromArgb(255, 22, 23, 26);
         Color muted = Color.FromArgb(148, 42, 44, 48);
         Color rule = Color.FromArgb(55, 22, 23, 26);
@@ -2189,6 +2231,7 @@ public static class ShareCardStudioEngine
     {
         float minS = Math.Min(outW, outH);
         ds.Clear(Color.FromArgb(255, 20, 22, 28));
+        ApplyCardBaseMaterial(device, ds, outW, outH, omega / (Math.PI * 2.0), opt.SurfaceFinish, opt.FxIndex == 10);
         using (var rim = new CanvasRadialGradientBrush(device, Color.FromArgb(48, swatches[1].R, swatches[1].G, swatches[1].B), Color.FromArgb(0, 20, 22, 28))
         {
             Center = new Vector2(outW * 0.50f, outH * 0.32f),
@@ -2217,6 +2260,7 @@ public static class ShareCardStudioEngine
     {
         float minS = Math.Min(outW, outH);
         ds.Clear(Color.FromArgb(255, 28, 29, 32));
+        ApplyCardBaseMaterial(device, ds, outW, outH, omega / (Math.PI * 2.0), opt.SurfaceFinish, opt.FxIndex == 10);
         float pw = outW * 0.86f, ph = outH * 0.90f;
         float px = (outW - pw) * 0.5f, py = (outH - ph) * 0.5f;
         Color paper = Color.FromArgb(255, 247, 243, 232);
@@ -2245,6 +2289,7 @@ public static class ShareCardStudioEngine
     {
         float minS = Math.Min(outW, outH);
         ds.Clear(Color.FromArgb(255, 247, 245, 239)); // 300g museum mat board
+        ApplyCardBaseMaterial(device, ds, outW, outH, omega / (Math.PI * 2.0), opt.SurfaceFinish, opt.FxIndex == 10);
         Color ink = Color.FromArgb(255, 26, 25, 24);
         Color muted = Color.FromArgb(145, 76, 72, 66);
 
@@ -2269,6 +2314,7 @@ public static class ShareCardStudioEngine
         float minS = Math.Min(outW, outH);
         Color velvet = DarkenColor(swatches[0], 0.15f);
         ds.Clear(velvet);
+        ApplyCardBaseMaterial(device, ds, outW, outH, omega / (Math.PI * 2.0), opt.SurfaceFinish, opt.FxIndex == 10);
 
         Color gold = Color.FromArgb(240, 224, 198, 148);
         Color goldSoft = Color.FromArgb(120, 224, 198, 148);
@@ -2917,7 +2963,38 @@ public static class ShareCardStudioEngine
         }
     }
 
-    private static void ApplySurfaceFinish(CanvasDevice device, CanvasDrawingSession ds, int outW, int outH, double phase, ShareSurfaceFinish finish, bool animateHalide)
+    internal static void ApplyCardBaseMaterial(
+        CanvasDevice device, CanvasDrawingSession ds, int outW, int outH, double phase,
+        ShareSurfaceFinish finish, bool animateHalide)
+    {
+        ApplySurfaceFinishCore(device, ds, outW, outH, phase, finish, animateHalide);
+    }
+
+    private static void ApplySurfaceFinish(
+        CanvasDevice device, CanvasDrawingSession ds, int outW, int outH, double phase,
+        ShareSurfaceFinish finish, bool animateHalide, Rect? skipCoverRect = null)
+    {
+        CanvasActiveLayer? skipLayer = null;
+        CanvasGeometry? skipGeom = null;
+        if (skipCoverRect is { Width: > 8, Height: > 8 } cr)
+        {
+            using var fullG = CanvasGeometry.CreateRectangle(device, 0, 0, outW, outH);
+            using var coverG = CanvasGeometry.CreateRectangle(device, (float)cr.X, (float)cr.Y, (float)cr.Width, (float)cr.Height);
+            skipGeom = fullG.CombineWith(coverG, Matrix3x2.Identity, CanvasGeometryCombine.Exclude);
+            skipLayer = ds.CreateLayer(1.0f, skipGeom);
+        }
+        try
+        {
+            ApplySurfaceFinishCore(device, ds, outW, outH, phase, finish, animateHalide);
+        }
+        finally
+        {
+            skipLayer?.Dispose();
+            skipGeom?.Dispose();
+        }
+    }
+
+    private static void ApplySurfaceFinishCore(CanvasDevice device, CanvasDrawingSession ds, int outW, int outH, double phase, ShareSurfaceFinish finish, bool animateHalide)
     {
         float minSide = Math.Min(outW, outH);
         float texScale = Math.Clamp(minSide / 1080f, 0.72f, 2.4f);
@@ -3111,10 +3188,19 @@ public static class ShareCardStudioEngine
         CanvasDevice device, CanvasDrawingSession ds, ICanvasImage? art, Rect? artRect,
         Rect dst, float radius, double omega, bool isLive, byte shadowAlpha)
     {
+        // Soft, organic 2-tier floating contact shadow (NO hard opaque black box frame!)
         if (shadowAlpha > 0)
         {
-            float off = Math.Max(3f, (float)Math.Min(dst.Width, dst.Height) * 0.022f);
-            ds.FillRoundedRectangle(new Rect(dst.X, dst.Y + off, dst.Width, dst.Height), radius, radius, Color.FromArgb(shadowAlpha, 0, 0, 0));
+            float off = Math.Max(3f, (float)Math.Min(dst.Width, dst.Height) * 0.018f);
+            float spread = Math.Max(2f, off * 0.45f);
+            ds.FillRoundedRectangle(
+                new Rect(dst.X - spread, dst.Y + off, dst.Width + spread * 2f, dst.Height + spread),
+                radius + spread, radius + spread,
+                Color.FromArgb((byte)(shadowAlpha * 0.32), 0, 0, 0));
+            ds.FillRoundedRectangle(
+                new Rect(dst.X, dst.Y + off * 0.65f, dst.Width, dst.Height),
+                radius, radius,
+                Color.FromArgb((byte)(shadowAlpha * 0.48), 0, 0, 0));
         }
         if (art != null && artRect is { } src)
         {
@@ -3140,7 +3226,7 @@ public static class ShareCardStudioEngine
         {
             ds.FillRoundedRectangle(dst, radius, radius, Color.FromArgb(40, 128, 128, 128));
         }
-        ds.DrawRoundedRectangle(dst, radius, radius, Color.FromArgb(46, 255, 255, 255), 1f);
+        // Borderless cut-out look: no hard rectangular box stroke wrapping the cover!
     }
 
     internal static void DrawUniformToFill(CanvasDrawingSession ds, ICanvasImage img, Rect src, Rect dst, float opacity, float zoomBoost = 0f)
@@ -3382,23 +3468,177 @@ public static class ShareCardStudioEngine
             panel.Children.Add(row);
         }
 
-        void AddDensity(string title = "数量 / 密度") =>
-            AddRow(title, new[] { "稀疏", "适中", "繁密" }, () => fxParams.Density, v => fxParams.Density = v);
+        void AddSliderRow(string label, double min, double max, double step, Func<double> getter, Action<double> setter, Func<double, string> formatter)
+        {
+            var container = new Microsoft.UI.Xaml.Controls.StackPanel { Spacing = 4, Margin = new Microsoft.UI.Xaml.Thickness(0, 3, 0, 4) };
+            var hdr = new Microsoft.UI.Xaml.Controls.Grid();
+            hdr.ColumnDefinitions.Add(new Microsoft.UI.Xaml.Controls.ColumnDefinition { Width = new Microsoft.UI.Xaml.GridLength(1, Microsoft.UI.Xaml.GridUnitType.Star) });
+            hdr.ColumnDefinitions.Add(new Microsoft.UI.Xaml.Controls.ColumnDefinition { Width = Microsoft.UI.Xaml.GridLength.Auto });
+            hdr.Children.Add(new Microsoft.UI.Xaml.Controls.TextBlock
+            {
+                Text = label,
+                FontSize = 11,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Color.FromArgb(232, 255, 255, 255)),
+                VerticalAlignment = Microsoft.UI.Xaml.VerticalAlignment.Center,
+            });
+            var valText = new Microsoft.UI.Xaml.Controls.TextBlock
+            {
+                Text = formatter(getter()),
+                FontSize = 11,
+                FontWeight = Microsoft.UI.Text.FontWeights.Bold,
+                Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.White),
+                VerticalAlignment = Microsoft.UI.Xaml.VerticalAlignment.Center,
+            };
+            Microsoft.UI.Xaml.Controls.Grid.SetColumn(valText, 1);
+            hdr.Children.Add(valText);
 
-        void AddSpeed(string title = "流动速度") =>
-            AddRow(title, new[] { "舒缓 0.5x", "标准 1.0x", "灵动 1.6x" },
-                () => fxParams.Speed < 0.8f ? 0 : (fxParams.Speed > 1.2f ? 2 : 1),
-                v => fxParams.Speed = v == 0 ? 0.5f : (v == 2 ? 1.6f : 1.0f));
+            // Custom Liquid Glass Capsule Slider (frosted recessed track + iridescent liquid-glass fill + refractive glass droplet thumb)
+            const double trackH = 10.0;
+            const double thumbSz = 22.0;
+            var trackHost = new Microsoft.UI.Xaml.Controls.Grid
+            {
+                Height = thumbSz,
+                HorizontalAlignment = Microsoft.UI.Xaml.HorizontalAlignment.Stretch,
+                Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            };
 
-        void AddSize(string title = "尺寸大小", string[]? labels = null) =>
-            AddRow(title, labels ?? new[] { "精致小巧", "均衡标准", "大气醒目" },
-                () => fxParams.Size < 0.9f ? 0 : (fxParams.Size > 1.15f ? 2 : 1),
-                v => fxParams.Size = v == 0 ? 0.75f : (v == 2 ? 1.35f : 1.0f));
+            var recessedTrack = new Microsoft.UI.Xaml.Controls.Border
+            {
+                Height = trackH,
+                CornerRadius = new Microsoft.UI.Xaml.CornerRadius(trackH * 0.5),
+                Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Color.FromArgb(46, 255, 255, 255)),
+                BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(Color.FromArgb(88, 255, 255, 255)),
+                BorderThickness = new Microsoft.UI.Xaml.Thickness(0.8),
+                VerticalAlignment = Microsoft.UI.Xaml.VerticalAlignment.Center,
+                IsHitTestVisible = false,
+            };
 
-        void AddOpacity(string title = "透明度 / 呼吸") =>
-            AddRow(title, new[] { "轻柔淡雅", "通透适中", "饱满高光" },
-                () => fxParams.Opacity < 0.65f ? 0 : (fxParams.Opacity > 0.92f ? 2 : 1),
-                v => fxParams.Opacity = v == 0 ? 0.45f : (v == 2 ? 1.0f : 0.85f));
+            var liquidFillBrush = new Microsoft.UI.Xaml.Media.LinearGradientBrush
+            {
+                StartPoint = new Windows.Foundation.Point(0, 0),
+                EndPoint = new Windows.Foundation.Point(1, 1),
+            };
+            liquidFillBrush.GradientStops.Add(new Microsoft.UI.Xaml.Media.GradientStop { Offset = 0.0, Color = Color.FromArgb(215, 255, 255, 255) });
+            liquidFillBrush.GradientStops.Add(new Microsoft.UI.Xaml.Media.GradientStop { Offset = 0.52, Color = Color.FromArgb(205, 194, 232, 255) });
+            liquidFillBrush.GradientStops.Add(new Microsoft.UI.Xaml.Media.GradientStop { Offset = 1.0, Color = Color.FromArgb(215, 240, 214, 255) });
+
+            var activeFill = new Microsoft.UI.Xaml.Controls.Border
+            {
+                Height = trackH,
+                CornerRadius = new Microsoft.UI.Xaml.CornerRadius(trackH * 0.5),
+                Background = liquidFillBrush,
+                BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(Color.FromArgb(145, 255, 255, 255)),
+                BorderThickness = new Microsoft.UI.Xaml.Thickness(0.75),
+                HorizontalAlignment = Microsoft.UI.Xaml.HorizontalAlignment.Left,
+                VerticalAlignment = Microsoft.UI.Xaml.VerticalAlignment.Center,
+                IsHitTestVisible = false,
+            };
+
+            var glassThumb = new LiquidGlassControl
+            {
+                Width = thumbSz,
+                Height = thumbSz,
+                DisableAutoSafePadding = true,
+                Padding = new Microsoft.UI.Xaml.Thickness(0),
+                GlassCornerRadius = thumbSz * 0.5,
+                BlurAmount = 2.0,
+                RefThickness = 15,
+                TintOpacity = 0.24,
+                InsetDipOverride = 2,
+                HorizontalAlignment = Microsoft.UI.Xaml.HorizontalAlignment.Left,
+                VerticalAlignment = Microsoft.UI.Xaml.VerticalAlignment.Center,
+                IsHitTestVisible = false,
+            };
+
+            trackHost.Children.Add(recessedTrack);
+            trackHost.Children.Add(activeFill);
+            trackHost.Children.Add(glassThumb);
+
+            double curVal = Math.Clamp(getter(), min, max);
+            void SyncVisual(double v)
+            {
+                double w = trackHost.ActualWidth > 30 ? trackHost.ActualWidth : 210.0;
+                double frac = Math.Clamp((v - min) / Math.Max(0.0001, max - min), 0.0, 1.0);
+                double usable = Math.Max(1.0, w - thumbSz);
+                double tx = frac * usable;
+                activeFill.Width = Math.Clamp(tx + thumbSz * 0.5, trackH, w);
+                glassThumb.Margin = new Microsoft.UI.Xaml.Thickness(tx, 0, 0, 0);
+            }
+
+            void ApplyFromPointerX(double px)
+            {
+                double w = trackHost.ActualWidth > 30 ? trackHost.ActualWidth : 210.0;
+                double frac = Math.Clamp((px - thumbSz * 0.5) / Math.Max(1.0, w - thumbSz), 0.0, 1.0);
+                double raw = min + frac * (max - min);
+                double snapped = Math.Clamp(Math.Round(raw / step) * step, min, max);
+                if (Math.Abs(snapped - curVal) >= 0.0001)
+                {
+                    curVal = snapped;
+                    setter(curVal);
+                    valText.Text = formatter(curVal);
+                    SyncVisual(curVal);
+                    onChanged();
+                }
+            }
+
+            bool dragging = false;
+            trackHost.SizeChanged += (_, _) => SyncVisual(curVal);
+            trackHost.PointerPressed += (_, pe) =>
+            {
+                dragging = true;
+                trackHost.CapturePointer(pe.Pointer);
+                ApplyFromPointerX(pe.GetCurrentPoint(trackHost).Position.X);
+                pe.Handled = true;
+            };
+            trackHost.PointerMoved += (_, pe) =>
+            {
+                if (!dragging) return;
+                ApplyFromPointerX(pe.GetCurrentPoint(trackHost).Position.X);
+                pe.Handled = true;
+            };
+            trackHost.PointerReleased += (_, pe) =>
+            {
+                if (!dragging) return;
+                dragging = false;
+                trackHost.ReleasePointerCapture(pe.Pointer);
+                pe.Handled = true;
+            };
+            trackHost.PointerCanceled += (_, _) => dragging = false;
+
+            SyncVisual(curVal);
+            container.Children.Add(hdr);
+            container.Children.Add(trackHost);
+            panel.Children.Add(container);
+        }
+
+        void AddDensity(string title = "密度") =>
+            AddSliderRow(title, 40, 200, 10,
+                () => Math.Round(fxParams.DensityScale * 100.0),
+                v =>
+                {
+                    fxParams.DensityScale = (float)(v / 100.0);
+                    fxParams.Density = v < 75 ? 0 : (v > 135 ? 2 : 1);
+                },
+                v => $"{Math.Round(v)}%");
+
+        void AddSpeed(string title = "流速") =>
+            AddSliderRow(title, 30, 200, 10,
+                () => Math.Round(fxParams.Speed * 100.0),
+                v => fxParams.Speed = (float)(v / 100.0),
+                v => $"{v / 100.0:0.0}x");
+
+        void AddSize(string title = "尺寸", string[]? labels = null) =>
+            AddSliderRow(title, 50, 180, 5,
+                () => Math.Round(fxParams.Size * 100.0),
+                v => fxParams.Size = (float)(v / 100.0),
+                v => $"{Math.Round(v)}%");
+
+        void AddOpacity(string title = "透明度") =>
+            AddSliderRow(title, 20, 100, 5,
+                () => Math.Round(fxParams.Opacity * 100.0),
+                v => fxParams.Opacity = (float)(v / 100.0),
+                v => $"{Math.Round(v)}%");
 
         void AddPlacement(string title = "出现位置") =>
             AddRow(title, new[] { "全画幅", "偏歌词 / 文字区", "四周边缘" }, () => fxParams.Placement, v => fxParams.Placement = v);

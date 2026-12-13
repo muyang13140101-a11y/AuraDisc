@@ -13,7 +13,7 @@ use super::cd_textures::{
 };
 use super::geometry::{MeshData, MeshVertex, build_box, build_ring_disc};
 use super::gramophone_geometry::{
-    GRAMO_PLATTER_CENTER, GRAMO_TONEARM_PIVOT, build_complete_gramophone,
+    GRAMO_CRANK_PIVOT, GRAMO_PLATTER_CENTER, GRAMO_TONEARM_PIVOT, build_complete_gramophone,
 };
 use super::palette::{ExtractedPalette, extract_palette_from_rgba};
 use super::spring::DampedSpring;
@@ -178,6 +178,10 @@ pub struct L3Scene {
     pub card_world_pos: [f32; 2],
     pub card_world_size: [f32; 2],
     pub tonearm_angle: DampedSpring,
+    pub gramo_arm_lift: DampedSpring,
+    pub gramo_crank_angle: f32,
+    pub gramo_crank_vel: f32,
+    pub gramo_note_alpha: f32,
     pub disc_spin_rad: f32,
     pub pointer_xy: [f32; 2],
     pub stage_ndc_offset: [f32; 2],
@@ -253,6 +257,8 @@ pub struct L3Scene {
     mesh_vinyl_dust_hw: GpuMesh,
     mesh_gramo_cabinet: GpuMesh,
     mesh_gramo_crank_grip: GpuMesh,
+    mesh_gramo_crank_metal: GpuMesh,
+    mesh_gramo_crank_brass: GpuMesh,
     mesh_gramo_bracket: GpuMesh,
     mesh_gramo_brass: GpuMesh,
     mesh_gramo_chrome: GpuMesh,
@@ -264,6 +270,9 @@ pub struct L3Scene {
     mesh_gramo_label: GpuMesh,
     mesh_gramo_tonearm: GpuMesh,
     mesh_gramo_mica: GpuMesh,
+    mesh_gramo_note: GpuMesh,
+    mesh_gramo_note_beamed: GpuMesh,
+    mesh_gramo_note_spark: GpuMesh,
     mesh_cass_skeleton: GpuMesh,
     mesh_cass_fasteners: GpuMesh,
     mesh_cass_dark: GpuMesh,
@@ -757,7 +766,11 @@ impl L3Scene {
             cassette_reel_vel: 0.0,
             card_world_pos: [0.0, 0.16],
             card_world_size: [2.65, 2.85],
-            tonearm_angle: DampedSpring::new(0.0, 140.0, 18.0),
+            tonearm_angle: DampedSpring::new(0.0, 95.0, 15.0),
+            gramo_arm_lift: DampedSpring::new(0.0, 160.0, 19.0),
+            gramo_crank_angle: 0.0,
+            gramo_crank_vel: 0.0,
+            gramo_note_alpha: 0.0,
             disc_spin_rad: 0.0,
             pointer_xy: [0.0, 0.0],
             stage_ndc_offset: [0.0, 0.0],
@@ -831,6 +844,8 @@ impl L3Scene {
             mesh_vinyl_dust_hw: GpuMesh::from_data(&gpu.device, "vinyl-dust-hw", &vinyl.dust_cover_hardware),
             mesh_gramo_cabinet: GpuMesh::from_data(&gpu.device, "gramo-cabinet", &gramo.wood_cabinet),
             mesh_gramo_crank_grip: GpuMesh::from_data(&gpu.device, "gramo-crank-grip", &gramo.wood_crank_grip),
+            mesh_gramo_crank_metal: GpuMesh::from_data(&gpu.device, "gramo-crank-metal", &gramo.crank_metal),
+            mesh_gramo_crank_brass: GpuMesh::from_data(&gpu.device, "gramo-crank-brass", &gramo.crank_brass),
             mesh_gramo_bracket: GpuMesh::from_data(&gpu.device, "gramo-bracket", &gramo.dark_bracket),
             mesh_gramo_brass: GpuMesh::from_data(&gpu.device, "gramo-brass", &gramo.brass_hardware),
             mesh_gramo_chrome: GpuMesh::from_data(&gpu.device, "gramo-chrome", &gramo.chrome_hardware),
@@ -842,6 +857,9 @@ impl L3Scene {
             mesh_gramo_label: GpuMesh::from_data(&gpu.device, "gramo-label", &gramo.record_label),
             mesh_gramo_tonearm: GpuMesh::from_data(&gpu.device, "gramo-tonearm", &gramo.tonearm_metal),
             mesh_gramo_mica: GpuMesh::from_data(&gpu.device, "gramo-mica", &gramo.soundbox_mica),
+            mesh_gramo_note: GpuMesh::from_data(&gpu.device, "gramo-note", &gramo.musical_note),
+            mesh_gramo_note_beamed: GpuMesh::from_data(&gpu.device, "gramo-note-beamed", &gramo.musical_note_beamed),
+            mesh_gramo_note_spark: GpuMesh::from_data(&gpu.device, "gramo-note-spark", &gramo.musical_note_spark),
             mesh_cass_skeleton: GpuMesh::from_data(&gpu.device, "cass-skeleton", &cass.internal_skeleton),
             mesh_cass_fasteners: GpuMesh::from_data(&gpu.device, "cass-fasteners", &cass.internal_fasteners),
             mesh_cass_dark: GpuMesh::from_data(&gpu.device, "cass-dark", &cass.internal_dark),
@@ -1075,6 +1093,19 @@ impl L3Scene {
         self.rebuild_cd_bind_group(&gpu.device);
     }
 
+    fn compute_cd_root(&self) -> Mat4 {
+        // Comfortable, well-proportioned CD scale anchored directly to the bottom Liquid Glass PlayerCard centerline
+        const CD_OPEN_SPAN_W: f32 = 5.65;
+        const CD_SPAN_H: f32 = 3.25;
+        let scale_w = (self.card_world_size[0] * 0.96) / CD_OPEN_SPAN_W;
+        let scale_h = (self.card_world_size[1] * 0.62) / CD_SPAN_H;
+        let cd_scale = scale_w.min(scale_h).clamp(0.24, 0.88);
+        Mat4::from_translation(Vec3::new(self.card_world_pos[0], self.card_world_pos[1], 0.0))
+            * Mat4::from_scale(Vec3::splat(cd_scale))
+            * Mat4::from_rotation_y(self.rot_y.value)
+            * Mat4::from_rotation_x(self.rot_x.value)
+    }
+
     fn compute_cassette_root(&self) -> Mat4 {
         let scale_w = (self.card_world_size[0] * 1.22) / CASSETTE_WIDTH_UNITS;
         let scale_h = (self.card_world_size[1] * 0.78) / CASSETTE_HEIGHT_UNITS;
@@ -1130,10 +1161,7 @@ impl L3Scene {
         let view_mat = Mat4::look_at_rh(cam_pos, Vec3::ZERO, Vec3::Y);
         let vp = proj * view_mat;
 
-        let carrier_scale = self.stage_scale.clamp(0.12, 1.35);
-        let stage_root = Mat4::from_scale(Vec3::splat(carrier_scale))
-            * Mat4::from_rotation_y(self.rot_y.value)
-            * Mat4::from_rotation_x(self.rot_x.value);
+        let stage_root = self.compute_cd_root();
 
         if self.mode == CarrierMode::Cd {
             let handled = self.cd_ctrl.handle_pointer_event(
@@ -1454,6 +1482,20 @@ impl L3Scene {
         }
         self.tonearm_angle.target = if self.is_playing { 0.36 } else { 0.0 };
         self.tonearm_angle.step(dt_secs);
+        let arm_t = (self.tonearm_angle.value / 0.36).clamp(0.0, 1.0);
+        // Physical stylus lift-swing-drop choreography: lift needle cleanly during swing, drop onto groove once seated
+        self.gramo_arm_lift.target = if arm_t > 0.05 && arm_t < 0.88 { 1.0 } else { 0.0 };
+        self.gramo_arm_lift.step(dt_secs);
+
+        // Right-side winding crank rotation with smooth mechanical inertia
+        let target_crank_vel = if self.is_playing { 2.35 } else { 0.0 };
+        self.gramo_crank_vel += (target_crank_vel - self.gramo_crank_vel) * (1.0 - (-dt_secs * 5.0).exp());
+        self.gramo_crank_angle = (self.gramo_crank_angle + self.gramo_crank_vel * dt_secs) % std::f32::consts::TAU;
+
+        // Smooth fade-in/fade-out for golden musical notes flowing out of the hollow horn pipe
+        let target_note_alpha = if self.is_playing { 1.0 } else { 0.0 };
+        self.gramo_note_alpha += (target_note_alpha - self.gramo_note_alpha) * (1.0 - (-dt_secs * 3.5).exp());
+
         if self.is_playing {
             self.disc_spin_rad += dt_secs * 1.8;
         }
@@ -1499,11 +1541,7 @@ impl L3Scene {
         // 1:1 v3 High-Craft CD Jewel Case & 6-Layer Holographic Disc Render Path
         // =========================================================================
         if self.mode == CarrierMode::Cd {
-            let carrier_scale = self.stage_scale.clamp(0.12, 1.25);
-            let stage_root = Mat4::from_translation(Vec3::new(self.stage_ndc_offset[0], self.stage_ndc_offset[1], 0.0))
-                * Mat4::from_scale(Vec3::splat(carrier_scale))
-                * Mat4::from_rotation_y(self.rot_y.value)
-                * Mat4::from_rotation_x(self.rot_x.value);
+            let stage_root = self.compute_cd_root();
 
             let (case_mat, lid_mat, disc_mat, shadow_mat) = self.cd_ctrl.compute_node_matrices(stage_root);
 
@@ -1808,14 +1846,21 @@ impl L3Scene {
                 let shellac_black = [0.05, 0.05, 0.06, 1.0];
                 let mica_diaphragm = [0.93, 0.90, 0.83, 0.94];
 
-                // 1. Static cabinet, turned crank grip, cast back bracket, brass & nickel hardware
+                // 1. Static cabinet, cast back bracket, brass & nickel hardware
                 draws.push((&self.mesh_gramo_cabinet, make_u(root_rot, wood_cabinet_col, [0.28, 0.06, 0.0, 1.0], [0.0, self.time_secs, 0.0, 1.0]), false));
-                draws.push((&self.mesh_gramo_crank_grip, make_u(root_rot, wood_grip_col, [0.30, 0.05, 0.0, 1.0], [0.0, self.time_secs, 0.0, 1.0]), false));
                 draws.push((&self.mesh_gramo_bracket, make_u(root_rot, dark_cast_bronze, [0.34, 0.74, 0.0, 1.0], [0.0, self.time_secs, 0.0, 0.0]), false));
                 draws.push((&self.mesh_gramo_brass, make_u(root_rot, antique_brass, [0.18, 0.92, 0.0, 1.0], [0.0, self.time_secs, 0.0, 2.0]), false));
                 draws.push((&self.mesh_gramo_chrome, make_u(root_rot, polished_nickel, [0.13, 0.95, 0.0, 1.0], [0.0, self.time_secs, 0.0, 0.0]), false));
 
-                // 2. 10-Petal Scalloped Morning-Glory Horn (subtle acoustic micro-resonance when playing)
+                // 1b. Rotating right-side S-curve winding crank & turned wooden grip
+                let crank_m = root_rot
+                    * Mat4::from_translation(GRAMO_CRANK_PIVOT)
+                    * Mat4::from_rotation_x(self.gramo_crank_angle);
+                draws.push((&self.mesh_gramo_crank_metal, make_u(crank_m, polished_nickel, [0.13, 0.95, 0.0, 1.0], [0.0, self.time_secs, 0.0, 0.0]), false));
+                draws.push((&self.mesh_gramo_crank_grip, make_u(crank_m, wood_grip_col, [0.30, 0.05, 0.0, 1.0], [0.0, self.time_secs, 0.0, 1.0]), false));
+                draws.push((&self.mesh_gramo_crank_brass, make_u(crank_m, antique_brass, [0.18, 0.92, 0.0, 1.0], [0.0, self.time_secs, 0.0, 2.0]), false));
+
+                // 2. 10-Petal Scalloped Morning-Glory Horn (hollow interior + subtle acoustic micro-resonance)
                 let horn_vib = if self.is_playing {
                     0.0035 * (self.time_secs * 19.0).sin() + 0.0020 * (self.time_secs * 31.0).cos()
                 } else {
@@ -1826,8 +1871,53 @@ impl L3Scene {
                     * Mat4::from_translation(horn_pivot)
                     * Mat4::from_rotation_x(horn_vib)
                     * Mat4::from_translation(-horn_pivot);
-                draws.push((&self.mesh_gramo_horn_inner, make_u(horn_m, horn_inner_brass, [0.14, 0.94, 0.0, 1.0], [0.0, self.time_secs, 0.0, 2.0]), false));
+                draws.push((&self.mesh_gramo_horn_inner, make_u(horn_m, horn_inner_brass, [0.16, 0.92, 0.0, 1.0], [0.0, self.time_secs, 0.0, 2.0]), false));
                 draws.push((&self.mesh_gramo_horn_outer, make_u(horn_m, horn_outer_brass, [0.16, 0.93, 0.0, 1.0], [0.0, self.time_secs, 0.0, 2.0]), false));
+
+                // 2b. Sacred Luminous Golden Musical Notes (♪ / ♫ / ✦) emerging gracefully from the OPEN horn bell mouth (ZERO pipe clipping!)
+                if self.gramo_note_alpha > 0.02 {
+                    const NOTE_COUNT: usize = 6;
+                    // Start strictly inside the wide flaring morning-glory bell mouth so notes NEVER poke through the narrow tube!
+                    let p0 = Vec3::new(0.0, 0.65, 0.08);   // inside wide open bell mouth
+                    let p1 = Vec3::new(0.0, 0.79, 0.30);   // crossing golden scalloped rim
+                    let p2 = Vec3::new(0.0, 0.96, 0.52);   // floating upward in gentle arc
+                    let p3 = Vec3::new(0.0, 1.18, 0.70);   // dissolving softly into warm air
+                    for ni in 0..NOTE_COUNT {
+                        let phase = ((self.time_secs * 0.24 + ni as f32 / NOTE_COUNT as f32) % 1.0 + 1.0) % 1.0;
+                        let u = phase;
+                        let omt = 1.0 - u;
+                        let base_pos = p0 * (omt * omt * omt)
+                            + p1 * (3.0 * omt * omt * u)
+                            + p2 * (3.0 * omt * u * u)
+                            + p3 * (u * u * u);
+                        // Gentle, poetic S-curve drift expanding softly after clearing the horn rim
+                        let clear_t = ((u - 0.12) / 0.88).clamp(0.0, 1.0);
+                        let sway_ang = self.time_secs * 1.25 + ni as f32 * 1.85;
+                        let offset = Vec3::new(
+                            sway_ang.sin() * 0.22 * clear_t,
+                            (sway_ang * 1.3).cos() * 0.06 * clear_t,
+                            0.0,
+                        );
+                        let fade_in = (u / 0.18).clamp(0.0, 1.0);
+                        let fade_out = ((1.0 - u) / 0.30).clamp(0.0, 1.0);
+                        let alpha = (fade_in * fade_in * fade_out * self.gramo_note_alpha * 0.88).clamp(0.0, 0.92);
+                        if alpha > 0.03 {
+                            let (note_mesh, base_scale) = match ni % 3 {
+                                0 => (&self.mesh_gramo_note, 0.88f32),
+                                1 => (&self.mesh_gramo_note_beamed, 0.82f32),
+                                _ => (&self.mesh_gramo_note_spark, 0.74f32),
+                            };
+                            let note_scale = base_scale * (0.45 + 0.62 * fade_in) * (0.92 + 0.10 * (sway_ang * 1.6).sin());
+                            let note_m = horn_m
+                                * Mat4::from_translation(base_pos + offset)
+                                * Mat4::from_rotation_y(sway_ang * 0.28)
+                                * Mat4::from_rotation_z(0.14 * sway_ang.cos())
+                                * Mat4::from_scale(Vec3::splat(note_scale));
+                            let sacred_gold = [1.0, 0.90, 0.56, alpha];
+                            draws.push((note_mesh, make_u(note_m, sacred_gold, [0.08, 0.20, 0.0, alpha], [0.0, self.time_secs, 0.0, 13.0]), true));
+                        }
+                    }
+                }
 
                 // 3. Horizontally spinning cast platter + green baize felt + 78-RPM grooved shellac record + live album label
                 let spin_m = Mat4::from_rotation_y(-self.disc_spin_rad * 1.35);
@@ -1841,15 +1931,27 @@ impl L3Scene {
                 draws.push((&self.mesh_gramo_disc, make_u(disc_m, shellac_black, [0.20, 0.16, 0.0, 1.0], [0.0, self.time_secs, 1.0, 0.0]), false));
                 draws.push((&self.mesh_gramo_label, make_u(label_m, [1.0, 1.0, 1.0, 1.0], [0.38, 0.05, 0.0, 1.0], [1.0, self.time_secs, 0.0, 0.0]), false));
 
-                // 4. Pivoting tapered gooseneck tonearm + Exhibition mica soundbox + steel stylus tracking the groove
+                // 4. Physical Spring-Damped Gooseneck Tonearm + Stylus Groove-Tracking & Record-Warp Micro-Oscillation
                 let play_t = (self.tonearm_angle.value / 0.36).clamp(0.0, 1.0);
-                let groove_drift = if self.is_playing {
-                    0.045 * (self.time_secs * 0.16).sin()
+                // Continuous inward groove sweep across the 78-RPM shellac record + gentle harmonic micro-tracking
+                let groove_sweep = ((self.time_secs * 0.012) % 1.0) * 0.24;
+                let groove_micro_yaw = if self.is_playing && play_t > 0.85 {
+                    0.008 * (self.time_secs * 5.2).sin()
                 } else {
                     0.0
                 };
-                let yaw_y = 0.58 * (1.0 - play_t) + (0.28 + groove_drift) * play_t;
-                let pitch_x = -0.075 * (1.0 - play_t) + (-0.012) * play_t;
+                let stylus_warp_pitch = if self.is_playing && play_t > 0.85 {
+                    0.0065 * (self.disc_spin_rad * 1.35).sin() + 0.003 * (self.time_secs * 14.0).cos()
+                } else {
+                    0.0
+                };
+                let rest_yaw = 0.62;
+                let play_yaw = 0.36 - groove_sweep + groove_micro_yaw;
+                let yaw_y = rest_yaw * (1.0 - play_t) + play_yaw * play_t;
+                // Lift needle cleanly during swing via spring-damped `gramo_arm_lift`, then drop gently onto the disc
+                let base_pitch = -0.075 * (1.0 - play_t) + 0.006 * play_t;
+                let lift_pitch = -0.14 * self.gramo_arm_lift.value.clamp(0.0, 1.2);
+                let pitch_x = base_pitch + lift_pitch + stylus_warp_pitch;
                 let arm_m = root_rot
                     * Mat4::from_translation(GRAMO_TONEARM_PIVOT)
                     * Mat4::from_rotation_y(yaw_y)

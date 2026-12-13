@@ -7,6 +7,8 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 pub struct GramophoneMeshes {
     pub wood_cabinet: MeshData,
     pub wood_crank_grip: MeshData,
+    pub crank_metal: MeshData,
+    pub crank_brass: MeshData,
     pub dark_bracket: MeshData,
     pub brass_hardware: MeshData,
     pub chrome_hardware: MeshData,
@@ -18,10 +20,14 @@ pub struct GramophoneMeshes {
     pub record_label: MeshData,
     pub tonearm_metal: MeshData,
     pub soundbox_mica: MeshData,
+    pub musical_note: MeshData,
+    pub musical_note_beamed: MeshData,
+    pub musical_note_spark: MeshData,
 }
 
 pub const GRAMO_PLATTER_CENTER: Vec3 = Vec3::new(0.0, -0.218, 0.03);
 pub const GRAMO_TONEARM_PIVOT: Vec3 = Vec3::new(0.0, 0.0, -0.43);
+pub const GRAMO_CRANK_PIVOT: Vec3 = Vec3::new(0.542, -0.46, 0.06);
 
 fn empty_mesh() -> MeshData {
     MeshData {
@@ -806,30 +812,32 @@ pub fn build_complete_gramophone() -> GramophoneMeshes {
     append_mesh(&mut brass_hardware, &needle_cup, Mat4::from_translation(Vec3::new(0.43, 0.0, 0.44)));
 
     // =========================================================================
-    // 3. RIGHT-SIDE S-CURVE WINDING CRANK & TURNED WOODEN GRIP
+    // 3. RIGHT-SIDE S-CURVE WINDING CRANK & TURNED WOODEN GRIP (pivots around GRAMO_CRANK_PIVOT!)
     // =========================================================================
-    // Escutcheon flange on right wall (x = +0.542, y = -0.46, z = +0.06)
+    // Static escutcheon flange on right wall (x = +0.542, y = -0.46, z = +0.06)
     append_mesh(
         &mut brass_hardware,
         &build_horizontal_disc(0.0, 0.056, 0.016, 24),
-        Mat4::from_translation(Vec3::new(0.542, -0.46, 0.06)) * Mat4::from_rotation_z(-FRAC_PI_2),
+        Mat4::from_translation(GRAMO_CRANK_PIVOT) * Mat4::from_rotation_z(-FRAC_PI_2),
     );
+    let cp = GRAMO_CRANK_PIVOT;
     let crank_arm = sample_curve_tube(
         &[
-            (Vec3::new(0.535, -0.46, 0.06), 0.018),
-            (Vec3::new(0.635, -0.46, 0.06), 0.017),
-            (Vec3::new(0.680, -0.41, 0.08), 0.015),
-            (Vec3::new(0.705, -0.31, 0.11), 0.015),
-            (Vec3::new(0.745, -0.28, 0.12), 0.014),
-            (Vec3::new(0.865, -0.28, 0.12), 0.011),
+            (Vec3::new(0.535, -0.46, 0.06) - cp, 0.018),
+            (Vec3::new(0.635, -0.46, 0.06) - cp, 0.017),
+            (Vec3::new(0.680, -0.41, 0.08) - cp, 0.015),
+            (Vec3::new(0.705, -0.31, 0.11) - cp, 0.015),
+            (Vec3::new(0.745, -0.28, 0.12) - cp, 0.014),
+            (Vec3::new(0.865, -0.28, 0.12) - cp, 0.011),
         ],
         24,
         14,
         true,
     );
-    append_mesh(&mut chrome_hardware, &crank_arm, Mat4::IDENTITY);
+    let mut crank_metal = empty_mesh();
+    append_mesh(&mut crank_metal, &crank_arm, Mat4::IDENTITY);
 
-    // Turned wooden crank handle along +X at (0.755..0.875, -0.28, 0.12)
+    // Turned wooden crank handle in local coordinates around GRAMO_CRANK_PIVOT
     let grip_lathe = build_lathe_y(
         &[
             (0.00, 0.00),
@@ -847,13 +855,14 @@ pub fn build_complete_gramophone() -> GramophoneMeshes {
     append_mesh(
         &mut wood_crank_grip,
         &grip_lathe,
-        Mat4::from_translation(Vec3::new(0.750, -0.28, 0.12)) * Mat4::from_rotation_z(-FRAC_PI_2),
+        Mat4::from_translation(Vec3::new(0.750, -0.28, 0.12) - cp) * Mat4::from_rotation_z(-FRAC_PI_2),
     );
-    // Brass end cap on grip
+    // Brass end cap on rotating grip
+    let mut crank_brass = empty_mesh();
     append_mesh(
-        &mut brass_hardware,
+        &mut crank_brass,
         &build_horizontal_disc(0.0, 0.018, 0.010, 16),
-        Mat4::from_translation(Vec3::new(0.870, -0.28, 0.12)) * Mat4::from_rotation_z(-FRAC_PI_2),
+        Mat4::from_translation(Vec3::new(0.870, -0.28, 0.12) - cp) * Mat4::from_rotation_z(-FRAC_PI_2),
     );
 
     // =========================================================================
@@ -921,22 +930,18 @@ pub fn build_complete_gramophone() -> GramophoneMeshes {
     append_mesh(&mut brass_hardware, &socket_collar, Mat4::from_translation(Vec3::new(0.0, 0.0, -0.43)));
 
     // =========================================================================
-    // 5. CURVED BRASS ELBOW & 10-PETAL MORNING-GLORY HORN
+    // 5. HOLLOW CURVED BRASS ELBOW & 10-PETAL MORNING-GLORY HORN (genuine open throat!)
     // =========================================================================
-    let horn_elbow = sample_curve_tube(
-        &[
-            (Vec3::new(0.0, 0.195, -0.43), 0.050),
-            (Vec3::new(0.0, 0.305, -0.435), 0.054),
-            (Vec3::new(0.0, 0.395, -0.380), 0.061),
-            (Vec3::new(0.0, 0.455, -0.265), 0.069),
-        ],
-        22,
-        24,
-        false,
-    );
+    let elbow_pts = [
+        (Vec3::new(0.0, 0.195, -0.43), 0.050f32),
+        (Vec3::new(0.0, 0.305, -0.435), 0.054),
+        (Vec3::new(0.0, 0.395, -0.380), 0.061),
+        (Vec3::new(0.0, 0.455, -0.265), 0.069),
+    ];
+    let horn_elbow = sample_curve_tube(&elbow_pts, 22, 24, false);
     append_mesh(&mut brass_hardware, &horn_elbow, Mat4::IDENTITY);
 
-    // Coupling bead collar at horn throat (0.0, 0.455, -0.265) + deep acoustic throat baffle
+    // Coupling bead collar at horn throat (0.0, 0.455, -0.265) — hollow ring, ZERO solid baffle plug!
     let throat_collar = build_lathe_y(
         &[
             (0.066, -0.018),
@@ -951,12 +956,18 @@ pub fn build_complete_gramophone() -> GramophoneMeshes {
     );
     let throat_xf = Mat4::from_translation(Vec3::new(0.0, 0.455, -0.265)) * Mat4::from_rotation_x(1.190);
     append_mesh(&mut brass_hardware, &throat_collar, throat_xf);
-    append_mesh(
-        &mut dark_bracket,
-        &build_horizontal_disc(0.0, 0.064, 0.008, 24),
-        Mat4::from_translation(Vec3::new(0.0, 0.449, -0.278)) * Mat4::from_rotation_x(1.190),
-    );
-    let (horn_outer, horn_inner) = build_morning_glory_horn();
+
+    let (horn_outer, mut horn_inner) = build_morning_glory_horn();
+    // Genuine hollow inner cavity wall of the curved brass elbow (inward-facing normals!)
+    let inner_elbow_pts: Vec<(Vec3, f32)> = elbow_pts.iter().map(|&(p, r)| (p, r * 0.85)).collect();
+    let mut horn_elbow_inner = sample_curve_tube(&inner_elbow_pts, 22, 24, false);
+    for v in &mut horn_elbow_inner.vertices {
+        v.normal = [-v.normal[0], -v.normal[1], -v.normal[2]];
+    }
+    for tri in horn_elbow_inner.indices.chunks_exact_mut(3) {
+        tri.swap(1, 2);
+    }
+    append_mesh(&mut horn_inner, &horn_elbow_inner, Mat4::IDENTITY);
 
     // =========================================================================
     // 6. ROTATING PLATTER, FELT MAT, 78-RPM RECORD & ALBUM LABEL (local origin = GRAMO_PLATTER_CENTER)
@@ -1058,9 +1069,132 @@ pub fn build_complete_gramophone() -> GramophoneMeshes {
     );
     append_mesh(&mut tonearm_metal, &needle, Mat4::IDENTITY);
 
+    // =========================================================================
+    // 8. 3D SACRED LUMINOUS MUSICAL NOTES (♪ Single Eighth, ♫ Beamed Double, ✦ Sacred Starlight)
+    // =========================================================================
+    let mut musical_note = empty_mesh();
+    // 8a. Graceful Single Eighth Note (♪)
+    let notehead = build_horizontal_disc(0.0, 0.028, 0.012, 18);
+    append_mesh(
+        &mut musical_note,
+        &notehead,
+        Mat4::from_translation(Vec3::new(-0.014, -0.036, 0.0))
+            * Mat4::from_rotation_x(FRAC_PI_2)
+            * Mat4::from_rotation_y(0.32)
+            * Mat4::from_scale(Vec3::new(1.24, 1.0, 0.82)),
+    );
+    let stem = sample_curve_tube(
+        &[
+            (Vec3::new(0.012, -0.032, 0.0), 0.0052),
+            (Vec3::new(0.012, 0.068, 0.0), 0.0050),
+        ],
+        4,
+        10,
+        true,
+    );
+    append_mesh(&mut musical_note, &stem, Mat4::IDENTITY);
+    let flag = sample_curve_tube(
+        &[
+            (Vec3::new(0.012, 0.066, 0.0), 0.0060),
+            (Vec3::new(0.042, 0.048, 0.003), 0.0065),
+            (Vec3::new(0.058, 0.018, 0.005), 0.0055),
+            (Vec3::new(0.048, -0.008, 0.002), 0.0032),
+        ],
+        10,
+        10,
+        true,
+    );
+    append_mesh(&mut musical_note, &flag, Mat4::IDENTITY);
+
+    // 8b. Classic Paired Beamed Double Note (♫)
+    let mut musical_note_beamed = empty_mesh();
+    append_mesh(
+        &mut musical_note_beamed,
+        &notehead,
+        Mat4::from_translation(Vec3::new(-0.044, -0.040, 0.0))
+            * Mat4::from_rotation_x(FRAC_PI_2)
+            * Mat4::from_rotation_y(0.30)
+            * Mat4::from_scale(Vec3::new(1.18, 1.0, 0.80)),
+    );
+    append_mesh(
+        &mut musical_note_beamed,
+        &notehead,
+        Mat4::from_translation(Vec3::new(0.026, -0.024, 0.0))
+            * Mat4::from_rotation_x(FRAC_PI_2)
+            * Mat4::from_rotation_y(0.30)
+            * Mat4::from_scale(Vec3::new(1.18, 1.0, 0.80)),
+    );
+    let stem_l = sample_curve_tube(
+        &[
+            (Vec3::new(-0.020, -0.036, 0.0), 0.0048),
+            (Vec3::new(-0.020, 0.054, 0.0), 0.0046),
+        ],
+        4,
+        10,
+        true,
+    );
+    let stem_r = sample_curve_tube(
+        &[
+            (Vec3::new(0.050, -0.020, 0.0), 0.0048),
+            (Vec3::new(0.050, 0.070, 0.0), 0.0046),
+        ],
+        4,
+        10,
+        true,
+    );
+    let beam_top = sample_curve_tube(
+        &[
+            (Vec3::new(-0.022, 0.054, 0.0), 0.0078),
+            (Vec3::new(0.052, 0.070, 0.0), 0.0078),
+        ],
+        6,
+        10,
+        true,
+    );
+    let beam_mid = sample_curve_tube(
+        &[
+            (Vec3::new(-0.022, 0.038, 0.0), 0.0058),
+            (Vec3::new(0.052, 0.054, 0.0), 0.0058),
+        ],
+        6,
+        10,
+        true,
+    );
+    append_mesh(&mut musical_note_beamed, &stem_l, Mat4::IDENTITY);
+    append_mesh(&mut musical_note_beamed, &stem_r, Mat4::IDENTITY);
+    append_mesh(&mut musical_note_beamed, &beam_top, Mat4::IDENTITY);
+    append_mesh(&mut musical_note_beamed, &beam_mid, Mat4::IDENTITY);
+
+    // 8c. Sacred 4-Pointed Golden Starlight Sparkle (✦)
+    let mut musical_note_spark = empty_mesh();
+    let v_ray = sample_curve_tube(
+        &[
+            (Vec3::new(0.0, -0.044, 0.0), 0.0012),
+            (Vec3::new(0.0, 0.0, 0.0), 0.011),
+            (Vec3::new(0.0, 0.044, 0.0), 0.0012),
+        ],
+        8,
+        10,
+        true,
+    );
+    let h_ray = sample_curve_tube(
+        &[
+            (Vec3::new(-0.036, 0.0, 0.0), 0.0012),
+            (Vec3::new(0.0, 0.0, 0.0), 0.010),
+            (Vec3::new(0.036, 0.0, 0.0), 0.0012),
+        ],
+        8,
+        10,
+        true,
+    );
+    append_mesh(&mut musical_note_spark, &v_ray, Mat4::IDENTITY);
+    append_mesh(&mut musical_note_spark, &h_ray, Mat4::IDENTITY);
+
     GramophoneMeshes {
         wood_cabinet,
         wood_crank_grip,
+        crank_metal,
+        crank_brass,
         dark_bracket,
         brass_hardware,
         chrome_hardware,
@@ -1072,5 +1206,8 @@ pub fn build_complete_gramophone() -> GramophoneMeshes {
         record_label,
         tonearm_metal,
         soundbox_mica,
+        musical_note,
+        musical_note_beamed,
+        musical_note_spark,
     }
 }

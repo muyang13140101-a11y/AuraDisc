@@ -17,19 +17,21 @@ namespace SpinoraNative;
 
 public sealed class OpticalFxParams
 {
-    public int Density { get; set; } = 1;       // 0 = 稀疏, 1 = 适中, 2 = 繁密
-    public float Speed { get; set; } = 1.0f;    // 0.5 / 1.0 / 1.6
-    public float Size { get; set; } = 1.0f;     // 0.75 / 1.0 / 1.35
-    public float Opacity { get; set; } = 0.85f; // 0.45 / 0.85 / 1.0
-    public int Placement { get; set; } = 0;     // 0 = 全画幅, 1 = 偏歌词/文字区, 2 = 四周边缘
-    public int Direction { get; set; } = 0;     // 0 = 自然飘落, 1 = 斜向微风, 2 = 上浮升腾
-    public int ColorScheme { get; set; } = 0;   // 0 = 经典, 1 = 粉紫, 2 = 冰蓝, 3 = 暖金, 4 = 霓虹
-    public int Variant { get; set; } = 0;       // 物种/形态变体 (如花瓣/雪人/纸飞机/水母/漏光方案)
-    public bool AvoidCover { get; set; } = true;// 不允许在封面区域内叠加特效
+    public int Density { get; set; } = 1;           // 0 = 稀疏, 1 = 适中, 2 = 繁密 (兼容旧档位)
+    public float DensityScale { get; set; } = 1.0f; // 连续滑条密度倍率 0.40 .. 2.00
+    public float Speed { get; set; } = 1.0f;        // 连续滑条流速 0.30 .. 2.00
+    public float Size { get; set; } = 1.0f;         // 连续滑条尺寸 0.50 .. 1.80
+    public float Opacity { get; set; } = 0.85f;     // 连续滑条透明度/发光 0.20 .. 1.00
+    public int Placement { get; set; } = 0;         // 0 = 全画幅, 1 = 偏歌词/文字区, 2 = 四周边缘
+    public int Direction { get; set; } = 0;         // 0 = 自然飘落, 1 = 斜向微风, 2 = 上浮升腾
+    public int ColorScheme { get; set; } = 0;       // 0 = 经典, 1 = 粉紫, 2 = 冰蓝, 3 = 暖金, 4 = 霓虹
+    public int Variant { get; set; } = 0;           // 离散形态变体 (蝴蝶/纸飞机/水母/千纸鹤/花瓣/圣诞)
+    public bool AvoidCover { get; set; } = true;    // 不允许在封面区域内叠加特效
 
     public OpticalFxParams Clone() => new()
     {
         Density = Density,
+        DensityScale = DensityScale,
         Speed = Speed,
         Size = Size,
         Opacity = Opacity,
@@ -50,6 +52,9 @@ public static class PremiumVisualFxEngine
     private static CanvasBitmap? _sprGoldFoil;
     private static CanvasBitmap? _sprBokehHex;
     private static CanvasBitmap? _sprStarGlint;
+    private static CanvasBitmap? _sprButterflyGlow;
+    private static CanvasBitmap? _sprJellyfishGlow;
+    private static CanvasBitmap? _sprOrigamiCraneGlow;
 
     private static void EnsureFxSprites(CanvasDevice device)
     {
@@ -62,6 +67,9 @@ public static class PremiumVisualFxEngine
         _sprGoldFoil?.Dispose(); _sprGoldFoil = null;
         _sprBokehHex?.Dispose(); _sprBokehHex = null;
         _sprStarGlint?.Dispose(); _sprStarGlint = null;
+        _sprButterflyGlow?.Dispose(); _sprButterflyGlow = null;
+        _sprJellyfishGlow?.Dispose(); _sprJellyfishGlow = null;
+        _sprOrigamiCraneGlow?.Dispose(); _sprOrigamiCraneGlow = null;
         _fxSpriteDevice = device;
 
         string fxDir = Path.Combine(AppContext.BaseDirectory, "Assets", "Textures", "Fx");
@@ -82,13 +90,19 @@ public static class PremiumVisualFxEngine
                 var t4 = Load("fx_gold_foil_flake.png");
                 var t5 = Load("fx_bokeh_hex.png");
                 var t6 = Load("fx_star_glint.png");
-                await Task.WhenAll(t1, t2, t3, t4, t5, t6);
+                var t7 = Load("fx_butterfly_glow.png");
+                var t8 = Load("fx_jellyfish_glow.png");
+                var t9 = Load("fx_origami_crane_glow.png");
+                await Task.WhenAll(t1, t2, t3, t4, t5, t6, t7, t8, t9);
                 _sprSakura = t1.Result;
                 _sprRose = t2.Result;
                 _sprSnowflake = t3.Result;
                 _sprGoldFoil = t4.Result;
                 _sprBokehHex = t5.Result;
                 _sprStarGlint = t6.Result;
+                _sprButterflyGlow = t7.Result;
+                _sprJellyfishGlow = t8.Result;
+                _sprOrigamiCraneGlow = t9.Result;
             }).GetAwaiter().GetResult();
         }
         catch { }
@@ -1019,45 +1033,64 @@ public static class PremiumVisualFxEngine
                 ds.DrawGeometry(plane, lineCol, strokeW);
                 ds.DrawLine(cx + sz * 1.1f, cy, cx - sz * 0.45f, cy, lineCol, strokeW * 0.8f);
             }
-            else if (opt.Variant == 2) // 发光水母
+            else if (opt.Variant == 2) // 发光水母 (优先使用 Nano Banana Pro 发光水母贴图)
             {
-                using var pb = new CanvasPathBuilder(device);
-                pb.BeginFigure(cx - sz * 0.85f, cy);
-                pb.AddArc(new Vector2(cx, cy), sz * 0.85f, sz * 0.72f * flap, MathF.PI, MathF.PI);
-                pb.EndFigure(CanvasFigureLoop.Closed);
-                using var bell = CanvasGeometry.CreatePath(pb);
-                ds.DrawGeometry(bell, glowCol, strokeW * 3.0f);
-                ds.DrawGeometry(bell, lineCol, strokeW);
-                for (int tIdx = -2; tIdx <= 2; tIdx++)
+                if (_sprJellyfishGlow != null)
                 {
-                    float tx = cx + tIdx * sz * 0.28f;
-                    ds.DrawLine(tx, cy, tx + MathF.Sin((float)(omega * 3 + tIdx)) * sz * 0.22f, cy + sz * 1.15f, glowCol, strokeW * 2.0f);
-                    ds.DrawLine(tx, cy, tx + MathF.Sin((float)(omega * 3 + tIdx)) * sz * 0.22f, cy + sz * 1.15f, lineCol, strokeW * 0.65f);
+                    var jellyXf = Matrix3x2.CreateScale(1.0f, 0.85f + 0.18f * flap, new Vector2(cx, cy)) * ds.Transform;
+                    ds.Transform = jellyXf;
+                    DrawSpriteCentered(ds, _sprJellyfishGlow, cx, cy, sz * 1.45f, Math.Clamp(0.92f * op, 0.1f, 1f));
+                }
+                else
+                {
+                    using var pb = new CanvasPathBuilder(device);
+                    pb.BeginFigure(cx - sz * 0.85f, cy);
+                    pb.AddArc(new Vector2(cx, cy), sz * 0.85f, sz * 0.72f * flap, MathF.PI, MathF.PI);
+                    pb.EndFigure(CanvasFigureLoop.Closed);
+                    using var bell = CanvasGeometry.CreatePath(pb);
+                    ds.DrawGeometry(bell, glowCol, strokeW * 3.0f);
+                    ds.DrawGeometry(bell, lineCol, strokeW);
                 }
             }
-            else if (opt.Variant == 3) // 发光千纸鹤
+            else if (opt.Variant == 3) // 发光千纸鹤 (优先使用 Nano Banana Pro 发光千纸鹤贴图)
             {
-                using var pb = new CanvasPathBuilder(device);
-                pb.BeginFigure(cx + sz * 0.95f, cy - sz * 0.35f);
-                pb.AddLine(cx, cy);
-                pb.AddLine(cx - sz * 0.85f, cy - sz * 0.25f);
-                pb.AddLine(cx, cy + sz * 0.45f);
-                pb.EndFigure(CanvasFigureLoop.Closed);
-                using var body = CanvasGeometry.CreatePath(pb);
-                ds.DrawGeometry(body, glowCol, strokeW * 3.0f);
-                ds.DrawGeometry(body, lineCol, strokeW);
-                ds.DrawLine(cx, cy, cx - sz * 0.2f, cy - sz * 1.0f * flap, lineCol, strokeW);
-                ds.DrawLine(cx - sz * 0.2f, cy - sz * 1.0f * flap, cx + sz * 0.35f, cy, lineCol, strokeW);
+                if (_sprOrigamiCraneGlow != null)
+                {
+                    var craneXf = Matrix3x2.CreateScale(1.0f, 0.76f + 0.28f * flap, new Vector2(cx, cy)) * ds.Transform;
+                    ds.Transform = craneXf;
+                    DrawSpriteCentered(ds, _sprOrigamiCraneGlow, cx, cy, sz * 1.42f, Math.Clamp(0.92f * op, 0.1f, 1f));
+                }
+                else
+                {
+                    using var pb = new CanvasPathBuilder(device);
+                    pb.BeginFigure(cx + sz * 0.95f, cy - sz * 0.35f);
+                    pb.AddLine(cx, cy);
+                    pb.AddLine(cx - sz * 0.85f, cy - sz * 0.25f);
+                    pb.AddLine(cx, cy + sz * 0.45f);
+                    pb.EndFigure(CanvasFigureLoop.Closed);
+                    using var body = CanvasGeometry.CreatePath(pb);
+                    ds.DrawGeometry(body, glowCol, strokeW * 3.0f);
+                    ds.DrawGeometry(body, lineCol, strokeW);
+                }
             }
-            else // 0: 发光蝴蝶轮廓
+            else // 0: 发光蝴蝶轮廓 (优先使用 Nano Banana Pro 发光灵蝶贴图 + 3D 扇翅透视)
             {
-                using var rw = CreateButterflyWingGeometry(device, new Vector2(cx, cy), sz, flap);
-                using var lw = CreateButterflyWingGeometry(device, new Vector2(cx, cy), sz, -flap);
-                ds.DrawGeometry(rw, glowCol, strokeW * 3.2f);
-                ds.DrawGeometry(lw, glowCol, strokeW * 3.2f);
-                ds.DrawGeometry(rw, lineCol, strokeW);
-                ds.DrawGeometry(lw, lineCol, strokeW);
-                ds.DrawLine(cx, cy - sz * 0.4f, cx, cy + sz * 0.45f, Color.FromArgb((byte)(250 * op), 255, 255, 255), strokeW);
+                if (_sprButterflyGlow != null)
+                {
+                    var wingXf = Matrix3x2.CreateScale(0.62f + 0.42f * flap, 1.0f, new Vector2(cx, cy)) * ds.Transform;
+                    ds.Transform = wingXf;
+                    DrawSpriteCentered(ds, _sprButterflyGlow, cx, cy, sz * 1.48f, Math.Clamp(0.94f * op, 0.1f, 1f));
+                }
+                else
+                {
+                    using var rw = CreateButterflyWingGeometry(device, new Vector2(cx, cy), sz, flap);
+                    using var lw = CreateButterflyWingGeometry(device, new Vector2(cx, cy), sz, -flap);
+                    ds.DrawGeometry(rw, glowCol, strokeW * 3.2f);
+                    ds.DrawGeometry(lw, glowCol, strokeW * 3.2f);
+                    ds.DrawGeometry(rw, lineCol, strokeW);
+                    ds.DrawGeometry(lw, lineCol, strokeW);
+                    ds.DrawLine(cx, cy - sz * 0.4f, cx, cy + sz * 0.45f, Color.FromArgb((byte)(250 * op), 255, 255, 255), strokeW);
+                }
             }
             ds.Transform = prevXf;
         }

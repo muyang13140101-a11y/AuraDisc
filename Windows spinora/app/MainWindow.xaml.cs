@@ -79,7 +79,18 @@ public sealed partial class MainWindow : Window
 
     // 1:1 Topbar & Stage Elements
     private LinearGradientBrush? _ambientGradientBrush;
+    private Image? _ambientAuraWaveImage;
+    private CanvasImageSource? _ambientWaveSource;
     private double _ambientFlowPhase;
+    private long _lastAmbientWaveTick;
+    private Vector3 _waveCurC1 = new(0.16f, 0.24f, 0.38f);
+    private Vector3 _waveCurC2 = new(0.11f, 0.16f, 0.26f);
+    private Vector3 _waveCurC3 = new(0.08f, 0.11f, 0.18f);
+    private Vector3 _waveCurC4 = new(0.24f, 0.34f, 0.52f);
+    private Vector3 _waveTargetC1 = new(0.16f, 0.24f, 0.38f);
+    private Vector3 _waveTargetC2 = new(0.11f, 0.16f, 0.26f);
+    private Vector3 _waveTargetC3 = new(0.08f, 0.11f, 0.18f);
+    private Vector3 _waveTargetC4 = new(0.24f, 0.34f, 0.52f);
     private GradientStop? _ambientStop1;
     private GradientStop? _ambientStop2;
     private GradientStop? _ambientStop3;
@@ -452,6 +463,7 @@ public sealed partial class MainWindow : Window
         PlayPauseBtn ??= root.FindName(nameof(PlayPauseBtn)) as Button;
 
         _ambientGradientBrush = root.FindName("AmbientGradientBrush") as LinearGradientBrush;
+        _ambientAuraWaveImage = root.FindName("AmbientAuraWaveImage") as Image;
         _ambientStop1 = root.FindName("AmbientStop1") as GradientStop;
         _ambientStop2 = root.FindName("AmbientStop2") as GradientStop;
         _ambientStop3 = root.FindName("AmbientStop3") as GradientStop;
@@ -992,8 +1004,8 @@ public sealed partial class MainWindow : Window
             SetTopRightVisible(false);
         }
 
-        // System idle auto-lock: automatically enter Pure Ambient Dynamic Cover when idle while playing
-        if (AtriumGlassSettings.IdleAmbientLockEnabled && !_isAmbientLockMode && !_dialogOpen && _isPlaying)
+        // System idle auto-lock temporarily disabled while screensaver feature is being refined
+        if (false && AtriumGlassSettings.IdleAmbientLockEnabled && !_isAmbientLockMode && !_dialogOpen && _isPlaying)
         {
             double sinceCheckMs = (now - _lastIdleLockCheckTick) * 1000.0 / Stopwatch.Frequency;
             if (sinceCheckMs >= 1000.0)
@@ -1031,14 +1043,11 @@ public sealed partial class MainWindow : Window
 
         StepInAppIslandAnimation(Math.Clamp(dt, 0.001f, 0.033f));
 
-        if (_currentCarrierMode < 4 && _ambientGradientBrush != null)
+        if (_currentCarrierMode < 4)
         {
-            // Gentle, restrained ~14s ambient gradient drift (zero highlights, subtle atmospheric flow)
-            _ambientFlowPhase += Math.Clamp(dt, 0.0f, 0.05f) * 0.44;
-            double ox = Math.Sin(_ambientFlowPhase) * 0.16;
-            double oy = Math.Cos(_ambientFlowPhase * 0.73) * 0.14;
-            _ambientGradientBrush.StartPoint = new Windows.Foundation.Point(0.08 + ox, 0.0 + oy);
-            _ambientGradientBrush.EndPoint = new Windows.Foundation.Point(0.92 - ox, 1.0 - oy);
+            float clampedWaveDt = Math.Clamp(dt, 0.0f, 0.05f);
+            _ambientFlowPhase += clampedWaveDt;
+            StepAmbientAuraWaveBackdrop(now, clampedWaveDt);
         }
 
         if (_dx12Initialized && _currentCarrierMode < 4)
@@ -1635,7 +1644,10 @@ public sealed partial class MainWindow : Window
                 {
                     NativeCore.spinora_l3_trigger_disc_swap_ceremony($"{title}-{artist}");
                     string activeLyric = LyricsView?.GetActiveLineText() ?? "";
-                    NativeCore.spinora_l3_update_cd_back_inlay(title, artist, album, activeLyric, "HIGH FIDELITY 3D EDITION");
+                    string durLabel = _durationMs > 1000
+                        ? $"TRACK TIME {TimeSpan.FromMilliseconds(_durationMs):mm\\:ss} * DIGITAL MASTER"
+                        : (!string.IsNullOrWhiteSpace(album) ? $"ALBUM EDITION: {album}" : "AURADISC COLLECTOR PRESSING");
+                    NativeCore.spinora_l3_update_cd_back_inlay(title, artist, album, activeLyric, durLabel);
                 }
             }
             if (PlayPauseBtn != null) PlayPauseBtn.Content = isPlaying ? "\uE769" : "\uE768";
@@ -1853,7 +1865,7 @@ public sealed partial class MainWindow : Window
             var bmp = new BitmapImage();
             await bmp.SetSourceAsync(stream);
             if (TrackThumbImage != null) TrackThumbImage.Source = bmp;
-            if (_ambientCoverBackdrop != null) _ambientCoverBackdrop.Source = bmp;
+            // Layer 1 center-cropped Gaussian-blurred cover is rendered via RenderBlurredCenterCoverBackdrop() below!
 
             stream.Seek(0);
             var decoder = await BitmapDecoder.CreateAsync(stream);
@@ -1888,6 +1900,18 @@ public sealed partial class MainWindow : Window
                 if (_ambientStop1 != null) _ambientStop1.Color = cTop;
                 if (_ambientStop2 != null) _ambientStop2.Color = cMid;
                 if (_ambientStop3 != null) _ambientStop3.Color = cBot;
+                _waveTargetC1 = new Vector3(cTop.R / 255f, cTop.G / 255f, cTop.B / 255f);
+                _waveTargetC2 = new Vector3(cMid.R / 255f, cMid.G / 255f, cMid.B / 255f);
+                _waveTargetC3 = new Vector3(cBot.R / 255f, cBot.G / 255f, cBot.B / 255f);
+                _waveTargetC4 = new Vector3(extracted.Accent.R / 255f, extracted.Accent.G / 255f, extracted.Accent.B / 255f);
+                // Immediately snap & redraw ambient wave layer BEFORE glass snapshot so top/bottom Liquid Glass
+                // buttons NEVER lag behind on the previous track's color!
+                _waveCurC1 = _waveTargetC1;
+                _waveCurC2 = _waveTargetC2;
+                _waveCurC3 = _waveTargetC3;
+                _waveCurC4 = _waveTargetC4;
+                RenderBlurredCenterCoverBackdrop(rgba, (int)softwareBmp.PixelWidth, (int)softwareBmp.PixelHeight);
+                StepAmbientAuraWaveBackdrop(Stopwatch.GetTimestamp(), 0.05f, forceRedraw: true);
 
                 if (_dynBridgeStop0 != null) _dynBridgeStop0.Color = Color.FromArgb(0, cMid.R, cMid.G, cMid.B);
                 if (_dynBridgeStop1 != null) _dynBridgeStop1.Color = Color.FromArgb(140, cMid.R, cMid.G, cMid.B);
@@ -1900,6 +1924,7 @@ public sealed partial class MainWindow : Window
                 PlayerCard?.UpdateTint(extracted.GlassTint);
                 _currentPalette = extracted;
                 SyncAtriumSceneState();
+                ScheduleAmbientBackdropSnapshot(220);
                 ApplyAdaptiveForegroundTheme(extracted);
                 _playlistsGallery?.UpdateVisualTheme(bmp, extracted);
                 if (Application.Current is App appInst)
@@ -2959,6 +2984,97 @@ public sealed partial class MainWindow : Window
     private long _lastMotionSeamUpdateTick;
     private bool? _lastMotionVideoIsLightRight;
 
+    private CanvasImageSource? _ambientBlurredCoverSource;
+
+    /// <summary>
+    /// Crops the exact center 72% square of the album cover (eliminating top/bottom text banners & edge seams)
+    /// and applies a silky Win2D GaussianBlurEffect (BlurAmount = 42f, BorderMode = Hard) for Layer 1 of the 3D backdrop.
+    /// </summary>
+    private void RenderBlurredCenterCoverBackdrop(byte[] rgba, int srcW, int srcH)
+    {
+        if (_ambientCoverBackdrop == null || srcW < 8 || srcH < 8 || rgba.Length < srcW * srcH * 4) return;
+        try
+        {
+            var device = CanvasDevice.GetSharedDevice();
+            using var srcBmp = CanvasBitmap.CreateFromBytes(device, rgba, srcW, srcH, Windows.Graphics.DirectX.DirectXPixelFormat.R8G8B8A8UIntNormalized);
+            int side = Math.Min(srcW, srcH);
+            double cropSide = side * 0.72;
+            double cropX = (srcW - cropSide) * 0.5;
+            double cropY = (srcH - cropSide) * 0.5;
+
+            const int outSize = 360;
+            using var croppedRt = new CanvasRenderTarget(device, outSize, outSize, 96f);
+            using (var ds = croppedRt.CreateDrawingSession())
+            {
+                ds.Clear(Colors.Transparent);
+                ds.DrawImage(srcBmp, new Rect(0, 0, outSize, outSize), new Rect(cropX, cropY, cropSide, cropSide), 1.0f, CanvasImageInterpolation.HighQualityCubic);
+            }
+
+            if (_ambientBlurredCoverSource == null)
+            {
+                _ambientBlurredCoverSource = new CanvasImageSource(device, outSize, outSize, 96f);
+            }
+            using (var dsOut = _ambientBlurredCoverSource.CreateDrawingSession(Colors.Transparent))
+            {
+                using var blur = new GaussianBlurEffect
+                {
+                    Source = croppedRt,
+                    BlurAmount = 38f,
+                    BorderMode = EffectBorderMode.Hard,
+                };
+                dsOut.DrawImage(blur);
+            }
+            _ambientCoverBackdrop.Source = _ambientBlurredCoverSource;
+        }
+        catch { }
+    }
+
+    /// <summary>
+    /// Renders Layer 2+3 (4 real cover-extracted gradient veil + Image-2 dynamic optical lens flare) at ~24fps.
+    /// </summary>
+    private void StepAmbientAuraWaveBackdrop(long nowTick, float dt, bool forceRedraw = false)
+    {
+        if (_ambientAuraWaveImage == null || ShareCardStudioEngine.IsExportingVideo) return;
+
+        float blend = forceRedraw ? 1.0f : (1.0f - MathF.Exp(-dt * 4.0f));
+        _waveCurC1 = Vector3.Lerp(_waveCurC1, _waveTargetC1, blend);
+        _waveCurC2 = Vector3.Lerp(_waveCurC2, _waveTargetC2, blend);
+        _waveCurC3 = Vector3.Lerp(_waveCurC3, _waveTargetC3, blend);
+        _waveCurC4 = Vector3.Lerp(_waveCurC4, _waveTargetC4, blend);
+
+        double sinceMs = (nowTick - _lastAmbientWaveTick) * 1000.0 / Stopwatch.Frequency;
+        if (!forceRedraw && _ambientWaveSource != null && sinceMs < 42.0) return;
+        _lastAmbientWaveTick = nowTick;
+
+        try
+        {
+            const int w = 400;
+            const int h = 225;
+            var device = CanvasDevice.GetSharedDevice();
+            if (_ambientWaveSource == null)
+            {
+                _ambientWaveSource = new CanvasImageSource(device, w, h, 96f);
+                _ambientAuraWaveImage.Source = _ambientWaveSource;
+            }
+            using var ds = _ambientWaveSource.CreateDrawingSession(Colors.Transparent);
+            using var fx = new ComputeSharp.D2D1.WinUI.PixelShaderEffect<AmbientAuraWaveShader>();
+            fx.ConstantBuffer = new AmbientAuraWaveShader(
+                w, h,
+                (float)_ambientFlowPhase,
+                new ComputeSharp.Float3(_waveCurC1.X, _waveCurC1.Y, _waveCurC1.Z),
+                new ComputeSharp.Float3(_waveCurC2.X, _waveCurC2.Y, _waveCurC2.Z),
+                new ComputeSharp.Float3(_waveCurC3.X, _waveCurC3.Y, _waveCurC3.Z),
+                new ComputeSharp.Float3(_waveCurC4.X, _waveCurC4.Y, _waveCurC4.Z));
+            using var crop = new CropEffect
+            {
+                Source = fx,
+                SourceRectangle = new Rect(0, 0, w, h),
+            };
+            ds.DrawImage(crop);
+        }
+        catch { }
+    }
+
     /// <summary>
     /// Renders a creamy-smooth, zero-scanline, zero-banding 3-anchor Oklab gradient via GPU HLSL PixelShader
     /// (with Interleaved Gradient Noise triangular dithering), falling back to a 3-stop linear gradient if needed.
@@ -3973,6 +4089,7 @@ public sealed partial class MainWindow : Window
             orbsLayer.Visibility = (isDynCover || isMvMode) ? Visibility.Collapsed : Visibility.Visible;
         }
         if (_ambientCoverBackdrop != null) _ambientCoverBackdrop.Visibility = (isDynCover || isMvMode) ? Visibility.Collapsed : Visibility.Visible;
+        if (_ambientAuraWaveImage != null) _ambientAuraWaveImage.Visibility = (isDynCover || isMvMode) ? Visibility.Collapsed : Visibility.Visible;
         if (RootGrid != null) UpdateResponsiveLayout(RootGrid.ActualWidth, RootGrid.ActualHeight);
 
         if (isDynCover)
@@ -4395,6 +4512,7 @@ public sealed partial class MainWindow : Window
             if (PlayerCard != null) PlayerCard.Visibility = Visibility.Collapsed;
             if (_dynamicCoverHeroGrid != null) _dynamicCoverHeroGrid.Visibility = Visibility.Collapsed;
             if (_ambientCoverBackdrop != null) _ambientCoverBackdrop.Visibility = Visibility.Collapsed;
+            if (_ambientAuraWaveImage != null) _ambientAuraWaveImage.Visibility = Visibility.Collapsed;
         }
         else
         {
@@ -4409,6 +4527,7 @@ public sealed partial class MainWindow : Window
                 orbsLayer.Visibility = isDynCover ? Visibility.Collapsed : Visibility.Visible;
             }
             if (_ambientCoverBackdrop != null) _ambientCoverBackdrop.Visibility = isDynCover ? Visibility.Collapsed : Visibility.Visible;
+            if (_ambientAuraWaveImage != null) _ambientAuraWaveImage.Visibility = isDynCover ? Visibility.Collapsed : Visibility.Visible;
             if (RootGrid != null) UpdateResponsiveLayout(RootGrid.ActualWidth, RootGrid.ActualHeight);
         }
     }
@@ -4441,9 +4560,10 @@ public sealed partial class MainWindow : Window
             _durationMs / 1000.0));
     }
 
-    public void ApplyLyricStyle(string fontFamily, string colorTheme, string scrollAnim, string activeAnim, string latinFontFamily = "Segoe UI Variable Display")
+    public void ApplyLyricStyle(string fontFamily, string colorTheme, string scrollAnim, string activeAnim, string latinFontFamily = "Segoe UI Variable Display", double fontSizeScale = 1.0, string textAlign = "left")
     {
         LyricsView?.ApplyStyleOptions(fontFamily, colorTheme, scrollAnim, activeAnim, latinFontFamily);
+        LyricsView?.ApplyLayoutOptions(fontSizeScale, textAlign);
     }
 
     private void ApplyAdaptiveForegroundTheme(AlbumColorPalette pal)
@@ -4871,7 +4991,10 @@ public sealed partial class MainWindow : Window
             string lc = root.TryGetProperty("lyric_color", out var p2) ? p2.GetString() ?? "auto" : "auto";
             string ls = root.TryGetProperty("lyric_scroll_anim", out var p3) ? p3.GetString() ?? "spring" : "spring";
             string la = root.TryGetProperty("lyric_active_anim", out var p4) ? p4.GetString() ?? "pop" : "pop";
+            double lScale = root.TryGetProperty("lyric_font_scale", out var p4b) && p4b.TryGetDouble(out double dls) ? dls : 1.0;
+            string lAlign = root.TryGetProperty("lyric_text_align", out var p4c) ? p4c.GetString() ?? "left" : "left";
             LyricsView?.ApplyStyleOptions(lf, lc, ls, la, lfl);
+            LyricsView?.ApplyLayoutOptions(lScale, lAlign);
             bool showTrans = !root.TryGetProperty("lyric_show_translation", out var p5) || p5.GetBoolean();
             bool showPron = !root.TryGetProperty("lyric_show_pronunciation", out var p6) || p6.GetBoolean();
             bool pronEn = root.TryGetProperty("lyric_pron_english", out var p7) && p7.GetBoolean();

@@ -14,12 +14,22 @@
                 </LinearGradientBrush>
             </Grid.Background>
 
-            <!-- 全屏严格居中极柔和微质感底图 (仅在 3D 载体模式下极低存在感辅助，无偏移硬切边) -->
+            <!-- Layer 1 (底层): 截取静态封面正中间 72% 区域并施加高斯柔焦，保留真实专辑氛围且零边缘横线 -->
             <Image x:Name="AmbientCoverBackdrop"
+                   Visibility="Visible"
                    Stretch="UniformToFill"
                    HorizontalAlignment="Center"
                    VerticalAlignment="Center"
-                   Opacity="0.06"/>
+                   IsHitTestVisible="False"
+                   Opacity="0.82"/>
+
+            <!-- Layer 2 + 3 (中层渐变罩 + 顶层动态光学镜头炫光): 严格提取当前封面 4 真实色 + 图 2 动态星芒散景光效 -->
+            <Image x:Name="AmbientAuraWaveImage"
+                   Stretch="Fill"
+                   HorizontalAlignment="Stretch"
+                   VerticalAlignment="Stretch"
+                   IsHitTestVisible="False"
+                   Opacity="1.0"/>
 
             <!-- 动态封面模式专属布局：单层 Win2D 整屏统一画布 (零图层接缝、零竖线、零混合色差) -->
             <Grid x:Name="DynamicCoverHeroGrid" Visibility="Collapsed" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
