@@ -4,7 +4,6 @@ using Microsoft.UI;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.Graphics;
 using Windows.System;
@@ -15,7 +14,9 @@ namespace SpinoraNative;
 
 /// <summary>
 /// Native WinUI 3 Liquid Glass system tray context menu window.
-/// Replaces the legacy Win32 white popup menu with a translucent desktop-refracting Liquid Glass card.
+/// - Per-pixel alpha DWM transparency (`TransparentWindowBackdrop.EnableDwmTransparency`) -> ZERO black outer border!
+/// - `WCA_EXCLUDED_FROM_DDA = 24` (`spinora_glass_set_capture_exclusion`) -> ZERO self-capture feedback flicker!
+/// - Immediately pauses `IsHostVisible` on hide -> ZERO background DXGI Desktop Duplication when closed!
 /// </summary>
 internal sealed class TrayMenuWindow : Window
 {
@@ -30,7 +31,7 @@ internal sealed class TrayMenuWindow : Window
 
     private const double CardDipW = 192.0;
     private const double CardDipH = 224.0;
-    private const double PadDip = 10.0;
+    private const double PadDip = 14.0;
     private const double WinDipW = CardDipW + PadDip * 2.0;
     private const double WinDipH = CardDipH + PadDip * 2.0;
 
@@ -65,6 +66,9 @@ internal sealed class TrayMenuWindow : Window
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hWnd);
 
+    [DllImport("user32.dll")]
+    private static extern int SetWindowRgn(IntPtr hWnd, IntPtr hRgn, bool bRedraw);
+
     public TrayMenuWindow(Action onShow, Action<string> onMediaCmd, Action onExit)
     {
         _onShow = onShow;
@@ -72,7 +76,6 @@ internal sealed class TrayMenuWindow : Window
         _onExit = onExit;
 
         Title = "AuraDisc Tray Menu";
-        SystemBackdrop = _transparentBackdrop;
 
         var menuList = new StackPanel
         {
@@ -96,11 +99,15 @@ internal sealed class TrayMenuWindow : Window
         _glassCard = new LiquidGlassControl
         {
             Preset = AtriumGlassPreset.DesktopIsland,
+            BackdropKindOverride = 2,
+            InsetDipOverride = PadDip,
             GlassCornerRadius = 18.0,
             TintOpacity = 0.22,
             TintColor = Color.FromArgb(255, 22, 26, 36),
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Stretch,
+            IsHostVisible = false,
+            Visibility = Visibility.Collapsed,
         };
         _glassCard.Children.Add(menuList);
 
@@ -133,7 +140,13 @@ internal sealed class TrayMenuWindow : Window
             presenter.SetBorderAndTitleBar(false, false);
         }
 
-        ConfigureFramelessStyle();
+        ConfigureFramelessTransparentStyle();
+
+        // Bind per-pixel transparent backdrop & DWM alpha composition (eliminates outer black rectangle!)
+        SystemBackdrop = _transparentBackdrop;
+        TransparentWindowBackdrop.EnableDwmTransparency(_hwnd);
+        // Exclude this HWND from DXGI Desktop Duplication (WCA_EXCLUDED_FROM_DDA = 24) to eliminate self-capture flicker!
+        _ = NativeCore.spinora_glass_set_capture_exclusion(_hwnd, 1);
 
         Activated += (_, args) =>
         {
@@ -144,7 +157,7 @@ internal sealed class TrayMenuWindow : Window
         };
     }
 
-    private void ConfigureFramelessStyle()
+    private void ConfigureFramelessTransparentStyle()
     {
         long style = GetWindowLongPtr(_hwnd, GWL_STYLE).ToInt64();
         style &= ~(long)(WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
@@ -159,11 +172,11 @@ internal sealed class TrayMenuWindow : Window
         DwmSetWindowAttribute(_hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(uint));
         uint noBorder = DWMWA_COLOR_NONE;
         DwmSetWindowAttribute(_hwnd, DWMWA_BORDER_COLOR, ref noBorder, sizeof(uint));
+        _ = SetWindowRgn(_hwnd, IntPtr.Zero, true);
     }
 
     public void UpdatePalette(AlbumColorPalette pal)
     {
-        // Blend album primary color softly into a dark smoked glass tint so white labels stay crisp on any wallpaper
         byte r = (byte)Math.Clamp((int)(pal.Primary.R * 0.28 + 18), 14, 72);
         byte g = (byte)Math.Clamp((int)(pal.Primary.G * 0.28 + 20), 16, 76);
         byte b = (byte)Math.Clamp((int)(pal.Primary.B * 0.28 + 28), 22, 88);
@@ -188,8 +201,18 @@ internal sealed class TrayMenuWindow : Window
         x = Math.Clamp(x, wa.X + 4, Math.Max(wa.X + 4, wa.X + wa.Width - physW - 4));
         y = Math.Clamp(y, wa.Y + 4, Math.Max(wa.Y + 4, wa.Y + wa.Height - physH - 4));
 
+        // Re-assert DWM alpha transparency & DDA self-exclusion before every show
+        TransparentWindowBackdrop.EnableDwmTransparency(_hwnd);
+        _ = NativeCore.spinora_glass_set_capture_exclusion(_hwnd, 1);
+
+        _glassCard.DesktopScreenOriginOverride = (x, y);
+        _glassCard.Visibility = Visibility.Visible;
+        _glassCard.IsHostVisible = true;
+
         _appWindow.MoveAndResize(new RectInt32(x, y, physW, physH));
         _appWindow.Show(true);
+        TransparentWindowBackdrop.EnableDwmTransparency(_hwnd);
+        _ = NativeCore.spinora_glass_set_capture_exclusion(_hwnd, 1);
         Activate();
         SetForegroundWindow(_hwnd);
     }
@@ -198,6 +221,9 @@ internal sealed class TrayMenuWindow : Window
     {
         try
         {
+            // Immediately halt DXGI Desktop Duplication & LiquidGlass GPU commits while hidden!
+            _glassCard.IsHostVisible = false;
+            _glassCard.Visibility = Visibility.Collapsed;
             _appWindow.Hide();
         }
         catch { }

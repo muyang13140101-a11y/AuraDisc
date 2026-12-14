@@ -72,6 +72,7 @@ public sealed class LiquidGlassControl : Grid
     private bool _pointerInside;
     private bool _isPointerPressed;
     private double _lastFrameMs;
+    private double _lastRenderCommitMs;
 
     private (float L, float T, float R, float B)? _customShapePx;
     private (Vector4 Rect, Vector4 Radii)[]? _meltingParts;
@@ -390,6 +391,10 @@ public sealed class LiquidGlassControl : Grid
         if (!_isLoaded || !IsHostVisible || Visibility != Visibility.Visible || Opacity <= 0.005 || ActualWidth <= 2 || ActualHeight <= 2)
             return;
 
+        bool isDesktopDda = Preset == AtriumGlassPreset.DesktopIsland || BackdropKindOverride == 2;
+        if (!isDesktopDda && GpuAdaptiveScheduler.IsMainWindowMinimized)
+            return;
+
         double dtMs = _lastFrameMs > 0 ? Math.Clamp(nowMs - _lastFrameMs, 0.0, 33.3) : 16.0;
         _lastFrameMs = nowMs;
         float dtSec = (float)(dtMs / 1000.0);
@@ -455,6 +460,18 @@ public sealed class LiquidGlassControl : Grid
             }
         }
 
+        bool isInteractive = _pointerInside || _isPointerPressed
+            || (nowMs - _rippleStartMs < 950.0)
+            || MathF.Abs(_hoverWaveVal) > 0.004f
+            || MathF.Abs(_velX) > 0.004f
+            || MathF.Abs(_velY) > 0.004f
+            || _lastSettingsVersion != AtriumGlassSettings.Version;
+
+        double minIntervalMs = GpuAdaptiveScheduler.GetGlassRenderIntervalMs(isDesktopDda, isInteractive);
+        if (_surfaceId != 0 && minIntervalMs > 0.0 && (nowMs - _lastRenderCommitMs) < minIntervalMs)
+            return;
+
+        _lastRenderCommitMs = nowMs;
         EnsureSurfaceAndRender(nowMs);
     }
 

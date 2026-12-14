@@ -324,6 +324,7 @@ public sealed partial class MainWindow : Window
 
         _lastTick = Stopwatch.GetTimestamp();
         _lastHudActivityTick = _lastTick;
+        Activated += (_, args) => GpuAdaptiveScheduler.IsMainWindowActive = args.WindowActivationState != WindowActivationState.Deactivated;
         CompositionTarget.Rendering += OnCompositionRendering;
         LoadSavedLyricStyle();
         // Screensaver IPC named pipe disabled while screensaver mode is paused (zero unnecessary background listeners).
@@ -1030,6 +1031,13 @@ public sealed partial class MainWindow : Window
             }
         }
 
+        bool isMinimized = _appWindow?.Presenter is OverlappedPresenter opMin && opMin.State == OverlappedPresenterState.Minimized;
+        GpuAdaptiveScheduler.IsMainWindowMinimized = isMinimized;
+        if (isMinimized)
+        {
+            return;
+        }
+
         StepInAppIslandAnimation(Math.Clamp(dt, 0.001f, 0.033f));
 
         if (_currentCarrierMode < 4)
@@ -1041,10 +1049,11 @@ public sealed partial class MainWindow : Window
 
         if (_dx12Initialized && _currentCarrierMode < 4)
         {
-            // Pace steady-state 3D readback to ~30fps (full 60fps while dragging) to cut GPU/PCIe DPC latency in half
+            // Adaptive hardware-tier 3D pacing (high-end full speed; iGPU MPO-safe without reducing any visual quality)
             float clampedDt = Math.Clamp(dt, 0.0f, 0.05f);
             _stageAccumDt += clampedDt;
-            if (_isDragging || _stageAccumDt >= 0.032f)
+            float stageInterval = GpuAdaptiveScheduler.GetStageStepIntervalSec(_isDragging);
+            if (_stageAccumDt >= stageInterval)
             {
                 float stepDt = _stageAccumDt;
                 _stageAccumDt = 0f;
@@ -3032,7 +3041,8 @@ public sealed partial class MainWindow : Window
         _waveCurC4 = Vector3.Lerp(_waveCurC4, _waveTargetC4, blend);
 
         double sinceMs = (nowTick - _lastAmbientWaveTick) * 1000.0 / Stopwatch.Frequency;
-        if (!forceRedraw && _ambientWaveSource != null && sinceMs < 32.0) return;
+        double targetWaveMs = GpuAdaptiveScheduler.GetAmbientWaveIntervalMs();
+        if (!forceRedraw && _ambientWaveSource != null && sinceMs < targetWaveMs) return;
         _lastAmbientWaveTick = nowTick;
 
         try
