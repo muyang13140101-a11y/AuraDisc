@@ -554,24 +554,24 @@ internal readonly partial struct AmbientAuraWaveShader(
         float2 uv = new float2(pos.X / Hlsl.Max(width, 1.0f), pos.Y / Hlsl.Max(height, 1.0f));
         float aspect = Hlsl.Max(width, 1.0f) / Hlsl.Max(height, 1.0f);
 
-        float t = timeSec * 0.22f;
+        float t = timeSec * 0.48f;
 
         // 1. Pure 4-Color Cover-Faithful Flowing Gradient Veil (ZERO fake rainbow/green contamination!)
         float2 p = new float2((uv.X - 0.5f) * aspect, uv.Y - 0.5f);
         float2 warp = new float2(
-            Hlsl.Sin(p.Y * 1.8f + t * 0.65f) * 0.16f,
-            Hlsl.Cos(p.X * 1.6f - t * 0.52f) * 0.14f);
+            Hlsl.Sin(p.Y * 1.8f + t * 0.72f) * 0.18f,
+            Hlsl.Cos(p.X * 1.6f - t * 0.58f) * 0.16f);
         float2 q = p + warp;
 
-        float2 e1 = new float2(-0.34f * aspect + 0.12f * Hlsl.Sin(t * 0.55f), -0.18f + 0.12f * Hlsl.Cos(t * 0.45f));
-        float2 e2 = new float2(0.30f * aspect + 0.14f * Hlsl.Cos(t * 0.42f), 0.18f + 0.12f * Hlsl.Sin(t * 0.50f));
-        float2 e3 = new float2(0.02f * aspect + 0.16f * Hlsl.Sin(t * 0.36f + 1.5f), 0.22f + 0.10f * Hlsl.Cos(t * 0.40f));
+        float2 e1 = new float2(-0.34f * aspect + 0.16f * Hlsl.Sin(t * 0.58f), -0.18f + 0.14f * Hlsl.Cos(t * 0.48f));
+        float2 e2 = new float2(0.30f * aspect + 0.16f * Hlsl.Cos(t * 0.46f), 0.18f + 0.14f * Hlsl.Sin(t * 0.54f));
+        float2 e3 = new float2(0.02f * aspect + 0.18f * Hlsl.Sin(t * 0.40f + 1.5f), 0.22f + 0.12f * Hlsl.Cos(t * 0.44f));
 
         float w1 = Hlsl.Exp(-Hlsl.Dot(q - e1, q - e1) * 1.35f);
         float w2 = Hlsl.Exp(-Hlsl.Dot(q - e2, q - e2) * 1.25f);
         float w3 = Hlsl.Exp(-Hlsl.Dot(q - e3, q - e3) * 1.45f);
 
-        float3 gradCol = Hlsl.Lerp(c3, c2, Hlsl.Saturate(0.5f + 0.5f * Hlsl.Sin(q.X * 0.9f + q.Y * 0.8f + t * 0.30f)));
+        float3 gradCol = Hlsl.Lerp(c3, c2, Hlsl.Saturate(0.5f + 0.5f * Hlsl.Sin(q.X * 0.9f + q.Y * 0.8f + t * 0.36f)));
         gradCol = Hlsl.Lerp(gradCol, c1, Hlsl.Clamp(w1 * 0.78f, 0.0f, 0.78f));
         gradCol = Hlsl.Lerp(gradCol, c4, Hlsl.Clamp(w2 * 0.55f, 0.0f, 0.55f));
         gradCol = Hlsl.Lerp(gradCol, Hlsl.Lerp(c1, c2, 0.5f), Hlsl.Clamp(w3 * 0.38f, 0.0f, 0.38f));
@@ -579,22 +579,22 @@ internal readonly partial struct AmbientAuraWaveShader(
         // Semi-transparent veil (0.70 alpha) so the centered Gaussian-blurred album cover underneath breathes through!
         float veilAlpha = 0.70f;
 
-        // 2. Dynamic Optical Lens Flare (Image 2 style: gentle starburst core + localized chromatic arc + diagonal bokeh ghosts)
+        // 2. Dynamic Optical Lens Flare (Image 2 style: smoothly gliding starburst core + chromatic arc + counter-moving diagonal bokeh ghosts)
         float2 flareCore = new float2(
-            -0.30f * aspect + 0.08f * Hlsl.Sin(t * 0.42f),
-            -0.22f + 0.06f * Hlsl.Cos(t * 0.36f));
+            -0.24f * aspect + 0.18f * aspect * Hlsl.Sin(t * 0.62f) + 0.05f * Hlsl.Cos(t * 0.37f),
+            -0.16f + 0.14f * Hlsl.Cos(t * 0.48f) + 0.04f * Hlsl.Sin(t * 0.85f));
         float2 dCore = p - flareCore;
         float rCore = Hlsl.Length(dCore);
         float angCore = Hlsl.Atan2(dCore.Y, dCore.X);
 
-        float breath = 0.84f + 0.16f * Hlsl.Sin(t * 1.15f);
-        // Soft luminous core + delicate radial starburst rays
+        float breath = 0.80f + 0.20f * Hlsl.Sin(timeSec * 0.95f);
+        // Soft luminous core + slowly rotating radial starburst rays
         float coreSpot = Hlsl.Exp(-rCore * rCore * 115.0f) * 0.52f;
         float coreHalo = Hlsl.Exp(-rCore * rCore * 14.0f) * 0.16f;
-        float rays = (0.5f + 0.5f * Hlsl.Cos(angCore * 14.0f + t * 0.35f)) * Hlsl.Exp(-rCore * 6.5f) * 0.12f;
+        float rays = (0.5f + 0.5f * Hlsl.Cos(angCore * 14.0f + timeSec * 0.45f)) * Hlsl.Exp(-rCore * 6.5f) * 0.12f;
         float3 flareRgb = new float3(0.96f, 0.98f, 1.0f) * (coreSpot + coreHalo + rays) * breath;
 
-        // Localized chromatic rainbow arc tucked just above-left of the core (Image 2 signature)
+        // Localized chromatic rainbow arc tucked just above-left of the drifting core (Image 2 signature)
         float arcR = Hlsl.Abs(rCore - 0.155f);
         float arcMask = Hlsl.Exp(-arcR * arcR * 420.0f)
             * Hlsl.SmoothStep(-0.2f, 0.85f, Hlsl.Dot(dCore / Hlsl.Max(rCore, 0.001f), new float2(-0.55f, -0.83f)));
@@ -605,12 +605,12 @@ internal readonly partial struct AmbientAuraWaveShader(
             Hlsl.SmoothStep(0.65f, 0.10f, specT));
         flareRgb += arcSpectrum * arcMask * 0.22f * breath;
 
-        // Diagonal optical-axis translucent circular bokeh ghosts passing through screen center
+        // Diagonal optical-axis translucent circular bokeh ghosts pivoting smoothly through screen center
         float2 axis = -flareCore;
-        float2 gPos1 = flareCore + axis * 0.58f;
-        float2 gPos2 = flareCore + axis * 1.38f;
-        float2 gPos3 = flareCore + axis * 1.85f;
-        float2 gPos4 = flareCore - axis * 0.42f;
+        float2 gPos1 = flareCore + axis * (0.58f + 0.06f * Hlsl.Sin(t * 0.70f));
+        float2 gPos2 = flareCore + axis * (1.38f + 0.08f * Hlsl.Cos(t * 0.52f));
+        float2 gPos3 = flareCore + axis * (1.85f - 0.07f * Hlsl.Sin(t * 0.44f));
+        float2 gPos4 = flareCore - axis * (0.42f + 0.05f * Hlsl.Cos(t * 0.65f));
 
         float g1 = Hlsl.Exp(-Hlsl.Dot(p - gPos1, p - gPos1) * 32.0f) * 0.11f;
         float dG2 = Hlsl.Length(p - gPos2);

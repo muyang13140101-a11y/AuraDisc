@@ -12,6 +12,7 @@ public partial class App : Application
     private DynamicIslandWindow? _islandWindow;
     private bool _islandVisible;
     private TrayIconService? _tray;
+    private TrayMenuWindow? _trayMenuWindow;
     private AlbumColorPalette _latestPalette = ColorExtractor.DefaultPalette;
     private string _islandGlassMode = "dxgi_refract";
 
@@ -62,8 +63,27 @@ public partial class App : Application
 
         LoadIslandGlassModeFromConfig();
 
+        // Auto-clean legacy AuraDiscSaver.scr screensaver registration while screensaver mode is disabled
+        try
+        {
+            using var desktopKey = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Control Panel\Desktop", writable: true);
+            if (desktopKey?.GetValue("SCRNSAVE.EXE") is string scrVal
+                && (scrVal.Contains("AuraDiscSaver", StringComparison.OrdinalIgnoreCase)
+                    || scrVal.Contains("SpinoraSaver", StringComparison.OrdinalIgnoreCase)))
+            {
+                desktopKey.DeleteValue("SCRNSAVE.EXE", throwOnMissingValue: false);
+                desktopKey.SetValue("ScreenSaveActive", "0", Microsoft.Win32.RegistryValueKind.String);
+            }
+        }
+        catch { }
+
         // 2. Construct & Activate MainWindow directly (eliminates slow dual-Window SplashWindow overhead!)
         _mainWindow = new MainWindow();
+        _mainWindow.Closed += (_, _) =>
+        {
+            try { _tray?.Dispose(); } catch { }
+            Environment.Exit(0);
+        };
         var hwnd = WindowNative.GetWindowHandle(_mainWindow);
         AppIconManager.ApplyToWindow(hwnd);
         _mainWindow.CenterDefaultStartupBounds();
@@ -95,10 +115,12 @@ public partial class App : Application
 
         _tray = new TrayIconService(
             hwnd,
-            onShow: () => _mainWindow.DispatcherQueue.TryEnqueue(() => _mainWindow.Activate()),
-            onMediaCmd: cmd => NativeCore.ConsumeUtf8(NativeCore.spinora_l1_smtc_query_json(cmd, null)),
+            onShow: () => _mainWindow.DispatcherQueue.TryEnqueue(() => _mainWindow.RestoreAndBringToFront()),
+            onShowContextMenu: (x, y) => _mainWindow.DispatcherQueue.TryEnqueue(() => ShowTrayContextMenu(x, y)),
+            onMediaCmd: cmd => _mainWindow.ExecuteTrayMediaCommand(cmd),
             onExit: () =>
             {
+                try { _trayMenuWindow?.HideMenu(); } catch { }
                 _tray?.Dispose();
                 Environment.Exit(0);
             });
@@ -122,7 +144,7 @@ public partial class App : Application
         {
             _islandWindow = new DynamicIslandWindow();
             _islandWindow.SetGlassMode(_islandGlassMode);
-            _islandWindow.ShowMainRequested += () => _mainWindow?.DispatcherQueue.TryEnqueue(() => _mainWindow.Activate());
+            _islandWindow.ShowMainRequested += () => _mainWindow?.DispatcherQueue.TryEnqueue(() => _mainWindow.RestoreAndBringToFront());
             _islandWindow.HideRequested += () => _islandVisible = false;
         }
 
@@ -149,10 +171,29 @@ public partial class App : Application
         }
     }
 
+    private void ShowTrayContextMenu(int cursorPhysicalX, int cursorPhysicalY)
+    {
+        if (_trayMenuWindow == null)
+        {
+            _trayMenuWindow = new TrayMenuWindow(
+                onShow: () => _mainWindow?.DispatcherQueue.TryEnqueue(() => _mainWindow.RestoreAndBringToFront()),
+                onMediaCmd: cmd => _mainWindow?.ExecuteTrayMediaCommand(cmd),
+                onExit: () =>
+                {
+                    try { _trayMenuWindow?.HideMenu(); } catch { }
+                    _tray?.Dispose();
+                    Environment.Exit(0);
+                });
+        }
+        _trayMenuWindow.UpdatePalette(_latestPalette);
+        _trayMenuWindow.ShowAtCursor(cursorPhysicalX, cursorPhysicalY);
+    }
+
     public void UpdateIslandPalette(AlbumColorPalette pal)
     {
         _latestPalette = pal;
         _islandWindow?.UpdatePalette(pal);
+        _trayMenuWindow?.UpdatePalette(pal);
     }
 
     public void ApplyIslandGlassMode(string mode)

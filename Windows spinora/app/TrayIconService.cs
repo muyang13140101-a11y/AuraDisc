@@ -28,6 +28,7 @@ internal sealed class TrayIconService : IDisposable
 
     private readonly IntPtr _hwnd;
     private readonly Action _onShow;
+    private readonly Action<int, int> _onShowContextMenu;
     private readonly Action<string> _onMediaCmd;
     private readonly Action _onExit;
     private readonly WndProcDelegate _wndProcDelegate;
@@ -100,10 +101,11 @@ internal sealed class TrayIconService : IDisposable
     [DllImport("user32.dll", EntryPoint = "CallWindowProcW")]
     private static extern IntPtr CallWindowProc(IntPtr lpPrevWndFunc, IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 
-    public TrayIconService(IntPtr hwnd, Action onShow, Action<string> onMediaCmd, Action onExit)
+    public TrayIconService(IntPtr hwnd, Action onShow, Action<int, int> onShowContextMenu, Action<string> onMediaCmd, Action onExit)
     {
         _hwnd = hwnd;
         _onShow = onShow;
+        _onShowContextMenu = onShowContextMenu;
         _onMediaCmd = onMediaCmd;
         _onExit = onExit;
 
@@ -169,7 +171,8 @@ internal sealed class TrayIconService : IDisposable
             }
             else if (mouseMsg == WmRButtonUp)
             {
-                ShowContextMenu();
+                GetCursorPos(out var pt);
+                _onShowContextMenu(pt.X, pt.Y);
             }
             return IntPtr.Zero;
         }
@@ -199,7 +202,7 @@ internal sealed class TrayIconService : IDisposable
             AppendMenuW(menu, 0, (UIntPtr)CmdNext, "下一首");
             AppendMenuW(menu, 0x0800, UIntPtr.Zero, ""); // Separator
             AppendMenuW(menu, 0, (UIntPtr)CmdShow, "显示主界面");
-            AppendMenuW(menu, 0, (UIntPtr)CmdExit, "退出 Spinora");
+            AppendMenuW(menu, 0, (UIntPtr)CmdExit, "退出 AuraDisc");
 
             GetCursorPos(out var pt);
             SetForegroundWindow(_hwnd);

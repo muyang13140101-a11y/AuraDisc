@@ -72,28 +72,8 @@ internal static class AmbientScreensaverManager
 
     public static (bool Ok, string Message) RegisterAsWindowsScreensaver(int timeoutMinutes)
     {
-        try
-        {
-            string scrPath = GetBundledScreensaverPath();
-            if (!File.Exists(scrPath))
-                return (false, "未找到 AuraDiscSaver.scr 组件");
-
-            int timeoutSec = Math.Clamp(timeoutMinutes, 1, 60) * 60;
-            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Control Panel\Desktop", writable: true);
-            if (key == null)
-                return (false, "无法访问当前用户屏保注册表");
-
-            key.SetValue("SCRNSAVE.EXE", scrPath, Microsoft.Win32.RegistryValueKind.String);
-            key.SetValue("ScreenSaveActive", "1", Microsoft.Win32.RegistryValueKind.String);
-            key.SetValue("ScreenSaveTimeOut", timeoutSec.ToString(), Microsoft.Win32.RegistryValueKind.String);
-            SystemParametersInfo(SPI_SETSCREENSAVEACTIVE, 1, IntPtr.Zero, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
-            SystemParametersInfo(SPI_SETSCREENSAVETIMEOUT, (uint)timeoutSec, IntPtr.Zero, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
-            return (true, $"已设为系统屏保 ({timeoutMinutes} 分钟)");
-        }
-        catch (Exception ex)
-        {
-            return (false, $"屏保注册失败：{ex.Message}");
-        }
+        // Hardened: screensaver mode is currently paused; never modify HKCU\Control Panel\Desktop\SCRNSAVE.EXE.
+        return (false, "屏保功能已暂停，已禁止修改系统注册表");
     }
 
     public static double GetSystemIdleSeconds()

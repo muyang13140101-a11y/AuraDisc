@@ -646,6 +646,13 @@ public static class AppUpdaterService
 
                     progress?.Report(new UpdateProgressInfo(99.8, downloaded, totalBytes, 0, "正在校验 SHA-256 完整性..."));
                     string actualSha = Convert.ToHexString(sha.GetHashAndReset());
+                    bool isThirdPartyMirror = !url.StartsWith("https://github.com/", StringComparison.OrdinalIgnoreCase)
+                        && !url.StartsWith("https://objects.githubusercontent.com/", StringComparison.OrdinalIgnoreCase);
+                    if (isThirdPartyMirror && string.IsNullOrWhiteSpace(release.ExpectedSha256))
+                    {
+                        File.Delete(tempPart);
+                        throw new InvalidDataException("安全策略拦截：第三方镜像缺少官方 SHA-256 校验值，已拒绝使用。");
+                    }
                     if (!string.IsNullOrWhiteSpace(release.ExpectedSha256) &&
                         !actualSha.Equals(release.ExpectedSha256, StringComparison.OrdinalIgnoreCase))
                     {
@@ -704,13 +711,13 @@ public static class AppUpdaterService
             return true;
         }
 
-        // Portable ZIP hot-swap: extract to temp staging folder, then spawn detached PowerShell helper
+        // Portable ZIP hot-swap: safe Zip-Slip validated extract to temp staging folder, then clean cmd.exe swap (no hidden PowerShell Bypass!)
         string updateRoot = Path.Combine(Path.GetTempPath(), "AuraDisc_Update");
         string stageDir = Path.Combine(updateRoot, $"stage_{release.LatestVersion}_{Environment.ProcessId}");
         if (Directory.Exists(stageDir)) Directory.Delete(stageDir, true);
         Directory.CreateDirectory(stageDir);
 
-        ZipFile.ExtractToDirectory(packagePath, stageDir, overwriteFiles: true);
+        ExtractZipSafely(packagePath, stageDir);
 
         // Handle case where ZIP wraps files inside a single top-level folder
         string sourceDir = stageDir;
@@ -728,45 +735,34 @@ public static class AppUpdaterService
             ?? Path.Combine(appDir, "SpinoraNative.exe");
         int pid = Environment.ProcessId;
 
-        string scriptPath = Path.Combine(updateRoot, "apply_update.ps1");
-        string psScript = $@"
-$ErrorActionPreference = 'SilentlyContinue'
-$targetPid = {pid}
-$sourceDir = '{EscapePsSingleQuoted(sourceDir)}'
-$appDir = '{EscapePsSingleQuoted(appDir)}'
-$exePath = '{EscapePsSingleQuoted(exePath)}'
-$stageRoot = '{EscapePsSingleQuoted(stageDir)}'
+        string scriptPath = Path.Combine(updateRoot, $"apply_update_{pid}.cmd");
+        string cmdScript = $@"@echo off
+setlocal
+set ""TARGET_PID={pid}""
+set ""SOURCE_DIR={sourceDir}""
+set ""APP_DIR={appDir}""
+set ""EXE_PATH={exePath}""
+set ""STAGE_ROOT={stageDir}""
 
-for ($i = 0; $i -lt 40; $i++) {{
-    if (-not (Get-Process -Id $targetPid -ErrorAction SilentlyContinue)) {{ break }}
-    Start-Sleep -Milliseconds 500
-}}
+for /L %%i in (1,1,40) do (
+    tasklist /FI ""PID eq %TARGET_PID%"" 2>NUL | find /I ""%TARGET_PID%"" >NUL
+    if errorlevel 1 goto :copy_files
+    timeout /T 1 /NOBREAK >NUL
+)
 
-Start-Sleep -Milliseconds 300
-$copied = $false
-for ($attempt = 0; $attempt -lt 6; $attempt++) {{
-    try {{
-        Copy-Item -Path (Join-Path $sourceDir '*') -Destination $appDir -Recurse -Force -ErrorAction Stop
-        $copied = $true
-        break
-    }} catch {{
-        Start-Sleep -Milliseconds 600
-    }}
-}}
-
-if (Test-Path $exePath) {{
-    Start-Process -FilePath $exePath -WorkingDirectory $appDir
-}}
-
-Start-Sleep -Seconds 2
-Remove-Item -Path $stageRoot -Recurse -Force -ErrorAction SilentlyContinue
+:copy_files
+robocopy ""%SOURCE_DIR%"" ""%APP_DIR%"" /E /IS /IT /R:5 /W:1 /NFL /NDL /NJH /NJS >NUL
+if exist ""%EXE_PATH%"" start """" /D ""%APP_DIR%"" ""%EXE_PATH%""
+timeout /T 2 /NOBREAK >NUL
+rmdir /S /Q ""%STAGE_ROOT%"" >NUL 2>&1
+del /F /Q ""%~f0"" >NUL 2>&1
 ";
-        File.WriteAllText(scriptPath, psScript, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+        File.WriteAllText(scriptPath, cmdScript, Encoding.Default);
 
         Process.Start(new ProcessStartInfo
         {
-            FileName = "powershell.exe",
-            Arguments = $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{scriptPath}\"",
+            FileName = Path.Combine(Environment.SystemDirectory, "cmd.exe"),
+            Arguments = $"/C \"\"{scriptPath}\"\"",
             UseShellExecute = false,
             CreateNoWindow = true,
             WindowStyle = ProcessWindowStyle.Hidden
@@ -774,10 +770,38 @@ Remove-Item -Path $stageRoot -Recurse -Force -ErrorAction SilentlyContinue
         return true;
     }
 
+    private static void ExtractZipSafely(string zipPath, string destinationDir)
+    {
+        string fullDest = Path.GetFullPath(destinationDir)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        using var archive = ZipFile.OpenRead(zipPath);
+        foreach (var entry in archive.Entries)
+        {
+            if (string.IsNullOrEmpty(entry.FullName)) continue;
+            string destPath = Path.GetFullPath(Path.Combine(destinationDir, entry.FullName));
+            if (!destPath.StartsWith(fullDest, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException($"安全策略拦截：更新压缩包存在非法路径穿越 ({entry.FullName})");
+            }
+            if (entry.FullName.EndsWith("/") || entry.FullName.EndsWith("\\"))
+            {
+                Directory.CreateDirectory(destPath);
+            }
+            else
+            {
+                string? parent = Path.GetDirectoryName(destPath);
+                if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+                entry.ExtractToFile(destPath, overwrite: true);
+            }
+        }
+    }
+
     private static List<string> BuildDownloadCandidates(string originalUrl)
     {
         var list = new List<string>();
-        if (!string.IsNullOrWhiteSpace(originalUrl))
+        if (!string.IsNullOrWhiteSpace(originalUrl) &&
+            Uri.TryCreate(originalUrl, UriKind.Absolute, out var uri) &&
+            string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
         {
             list.Add(originalUrl);
             if (originalUrl.StartsWith("https://github.com/", StringComparison.OrdinalIgnoreCase))

@@ -326,18 +326,7 @@ public sealed partial class MainWindow : Window
         _lastHudActivityTick = _lastTick;
         CompositionTarget.Rendering += OnCompositionRendering;
         LoadSavedLyricStyle();
-        AmbientScreensaverManager.StartPipeServer(_ambientPipeCts.Token, enter =>
-        {
-            DispatcherQueue?.TryEnqueue(() =>
-            {
-                if (enter) EnterAmbientLockMode();
-                else ExitAmbientLockMode();
-            });
-        });
-        if (Environment.GetCommandLineArgs().Any(a => string.Equals(a, "--ambient", StringComparison.OrdinalIgnoreCase)))
-        {
-            DispatcherQueue?.TryEnqueue(EnterAmbientLockMode);
-        }
+        // Screensaver IPC named pipe disabled while screensaver mode is paused (zero unnecessary background listeners).
 
         if (LyricsView != null)
         {
@@ -3043,7 +3032,7 @@ public sealed partial class MainWindow : Window
         _waveCurC4 = Vector3.Lerp(_waveCurC4, _waveTargetC4, blend);
 
         double sinceMs = (nowTick - _lastAmbientWaveTick) * 1000.0 / Stopwatch.Frequency;
-        if (!forceRedraw && _ambientWaveSource != null && sinceMs < 42.0) return;
+        if (!forceRedraw && _ambientWaveSource != null && sinceMs < 32.0) return;
         _lastAmbientWaveTick = nowTick;
 
         try
@@ -4335,8 +4324,41 @@ public sealed partial class MainWindow : Window
 
     private void MinBtn_Click(object sender, RoutedEventArgs e)
     {
+        if (_appWindow?.Presenter is OverlappedPresenter op)
+        {
+            op.Minimize();
+            return;
+        }
         var hwnd = WindowNative.GetWindowHandle(this);
         ShowWindow(hwnd, SW_MINIMIZE);
+    }
+
+    public void RestoreAndBringToFront()
+    {
+        try
+        {
+            if (_appWindow?.Presenter is OverlappedPresenter op && op.State == OverlappedPresenterState.Minimized)
+            {
+                op.Restore();
+            }
+            var hwnd = WindowNative.GetWindowHandle(this);
+            ShowWindow(hwnd, 9); // SW_RESTORE
+            SetForegroundWindow(hwnd);
+            Activate();
+        }
+        catch
+        {
+            try { Activate(); } catch { }
+        }
+    }
+
+    public void ExecuteTrayMediaCommand(string cmd)
+    {
+        string? pref = string.IsNullOrEmpty(_preferredApp) ? null : _preferredApp;
+        _ = Task.Run(() =>
+        {
+            try { NativeCore.ConsumeUtf8(NativeCore.spinora_l1_smtc_query_json(cmd, pref)); } catch { }
+        });
     }
 
     private void MaxBtn_Click(object sender, RoutedEventArgs e)
