@@ -520,8 +520,9 @@
                     <!-- Level 3A: 歌词设置 -->
                     <local:LiquidGlassControl x:Name="PageLyricsSettings" Visibility="Collapsed" GlassCornerRadius="18" ShapeRadius="0.95" BlurAmount="1.8" RefThickness="18" TintOpacity="0.08" Padding="32,24">
                         <StackPanel Spacing="16">
-                            <ToggleSwitch x:Name="T2sToggle" Header="歌词繁体自动转简体 (OpenCC 2965 词库)" IsOn="True"/>
-                            <Grid ColumnSpacing="20" RowSpacing="14">
+                            <!-- 隐式绑定保留，前台使用液态玻璃开关 -->
+                            <ToggleSwitch x:Name="T2sToggle" Visibility="Collapsed" IsOn="True"/>
+                            <Grid ColumnSpacing="24" RowSpacing="16">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="*"/>
@@ -530,56 +531,34 @@
                                     <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
                                 </Grid.RowDefinitions>
 
-                                <StackPanel Grid.Row="0" Grid.Column="0" Spacing="6" HorizontalAlignment="Left">
-                                    <TextBlock Text="中文字体 / 西文字体 (分开独立设置)" FontSize="12" FontWeight="SemiBold" Foreground="#CCFFFFFF"/>
-                                    <StackPanel Orientation="Horizontal" Spacing="8">
-                                        <local:LiquidGlassControl x:Name="DropWrapLyricFont" DisableAutoSafePadding="True" Padding="0" Height="36"
-                                                                  HorizontalAlignment="Left" InsetDipOverride="6"
-                                                                  GlassCornerRadius="18" BlurAmount="2.0" RefThickness="18" TintOpacity="0.14">
-                                            <Button x:Name="BtnDropLyricFont" Padding="12,0" Height="36" CornerRadius="18" Background="Transparent" BorderThickness="0" Foreground="White" FontSize="12" FontWeight="SemiBold">
-                                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                                    <TextBlock x:Name="TxtDropLyricFont" Text="微软雅黑 UI" VerticalAlignment="Center"/>
-                                                    <TextBlock Text="▾" FontSize="10.5" Foreground="#A8FFFFFF" VerticalAlignment="Center"/>
-                                                </StackPanel>
-                                            </Button>
-                                        </local:LiquidGlassControl>
-                                        <local:LiquidGlassControl x:Name="DropWrapLyricFontLatin" DisableAutoSafePadding="True" Padding="0" Height="36"
-                                                                  HorizontalAlignment="Left" InsetDipOverride="6"
-                                                                  GlassCornerRadius="18" BlurAmount="2.0" RefThickness="18" TintOpacity="0.14">
-                                            <Button x:Name="BtnDropLyricFontLatin" Padding="12,0" Height="36" CornerRadius="18" Background="Transparent" BorderThickness="0" Foreground="White" FontSize="12" FontWeight="SemiBold">
-                                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                                    <TextBlock x:Name="TxtDropLyricFontLatin" Text="Segoe UI Variable" VerticalAlignment="Center"/>
-                                                    <TextBlock Text="▾" FontSize="10.5" Foreground="#A8FFFFFF" VerticalAlignment="Center"/>
-                                                </StackPanel>
-                                            </Button>
-                                        </local:LiquidGlassControl>
-                                    </StackPanel>
-                                </StackPanel>
-
-                                <StackPanel Grid.Row="0" Grid.Column="1" Spacing="6" HorizontalAlignment="Left">
-                                    <TextBlock Text="歌词颜色方案" FontSize="12" FontWeight="SemiBold" Foreground="#CCFFFFFF"/>
-                                    <local:LiquidGlassControl x:Name="DropWrapLyricColor" DisableAutoSafePadding="True" Padding="0" Height="36"
-                                                              HorizontalAlignment="Left" InsetDipOverride="6"
-                                                              GlassCornerRadius="18" BlurAmount="2.0" RefThickness="18" TintOpacity="0.14">
-                                        <Button x:Name="BtnDropLyricColor" Padding="14,0" Height="36" CornerRadius="18" Background="Transparent" BorderThickness="0" Foreground="White" FontSize="12.5" FontWeight="SemiBold">
-                                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                                <TextBlock x:Name="TxtDropLyricColor" Text="动态黑白 (自适应)" VerticalAlignment="Center"/>
-                                                <TextBlock Text="▾" FontSize="10.5" Foreground="#A8FFFFFF" VerticalAlignment="Center"/>
+                                <!-- Row 0: 繁体转简体 (液态玻璃胶囊开关) -->
+                                <StackPanel Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="2" Orientation="Horizontal" Spacing="14" VerticalAlignment="Center">
+                                    <TextBlock Text="繁体转简体" FontSize="13" FontWeight="SemiBold" Foreground="#EEFFFFFF" VerticalAlignment="Center"/>
+                                    <local:LiquidGlassControl DisableAutoSafePadding="True" Padding="0" Height="32" InsetDipOverride="5"
+                                                              GlassCornerRadius="16" BlurAmount="2.0" RefThickness="16" TintOpacity="0.18">
+                                        <Button x:Name="BtnT2sGlassToggle" Height="32" Padding="14,0" CornerRadius="16"
+                                                Background="Transparent" BorderThickness="0" Foreground="White" FontSize="12" FontWeight="SemiBold">
+                                            <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                                                <Ellipse x:Name="T2sGlassDot" Width="8" Height="8" Fill="#FF4ADE80" VerticalAlignment="Center"/>
+                                                <TextBlock x:Name="TxtT2sGlassState" Text="已开启" VerticalAlignment="Center"/>
                                             </StackPanel>
                                         </Button>
                                     </local:LiquidGlassControl>
                                 </StackPanel>
 
+                                <!-- Row 1: 中文字体 (独立一行) | 歌词颜色 -->
                                 <StackPanel Grid.Row="1" Grid.Column="0" Spacing="6" HorizontalAlignment="Left">
-                                    <TextBlock Text="歌词滚动动画" FontSize="12" FontWeight="SemiBold" Foreground="#CCFFFFFF"/>
-                                    <local:LiquidGlassControl x:Name="DropWrapLyricScrollAnim" DisableAutoSafePadding="True" Padding="0" Height="36"
+                                    <TextBlock Text="中文字体" FontSize="12" FontWeight="SemiBold" Foreground="#CCFFFFFF"/>
+                                    <local:LiquidGlassControl x:Name="DropWrapLyricFont" DisableAutoSafePadding="True" Padding="0" Height="36"
                                                               HorizontalAlignment="Left" InsetDipOverride="6"
                                                               GlassCornerRadius="18" BlurAmount="2.0" RefThickness="18" TintOpacity="0.14">
-                                        <Button x:Name="BtnDropLyricScrollAnim" Padding="14,0" Height="36" CornerRadius="18" Background="Transparent" BorderThickness="0" Foreground="White" FontSize="12.5" FontWeight="SemiBold">
+                                        <Button x:Name="BtnDropLyricFont" Padding="14,0" Height="36" CornerRadius="18" Background="Transparent" BorderThickness="0" Foreground="White" FontSize="13" FontWeight="SemiBold">
                                             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                                <TextBlock x:Name="TxtDropLyricScrollAnim" Text="苹果弹簧 (弹性居中)" VerticalAlignment="Center"/>
+                                                <TextBlock x:Name="TxtDropLyricFont" Text="微软雅黑" VerticalAlignment="Center"/>
                                                 <TextBlock Text="▾" FontSize="10.5" Foreground="#A8FFFFFF" VerticalAlignment="Center"/>
                                             </StackPanel>
                                         </Button>
@@ -587,29 +566,36 @@
                                 </StackPanel>
 
                                 <StackPanel Grid.Row="1" Grid.Column="1" Spacing="6" HorizontalAlignment="Left">
-                                    <TextBlock Text="当前唱句动画" FontSize="12" FontWeight="SemiBold" Foreground="#CCFFFFFF"/>
-                                    <local:LiquidGlassControl x:Name="DropWrapLyricActiveAnim" DisableAutoSafePadding="True" Padding="0" Height="36"
+                                    <TextBlock Text="歌词颜色" FontSize="12" FontWeight="SemiBold" Foreground="#CCFFFFFF"/>
+                                    <local:LiquidGlassControl x:Name="DropWrapLyricColor" DisableAutoSafePadding="True" Padding="0" Height="36"
                                                               HorizontalAlignment="Left" InsetDipOverride="6"
                                                               GlassCornerRadius="18" BlurAmount="2.0" RefThickness="18" TintOpacity="0.14">
-                                        <Button x:Name="BtnDropLyricActiveAnim" Padding="14,0" Height="36" CornerRadius="18" Background="Transparent" BorderThickness="0" Foreground="White" FontSize="12.5" FontWeight="SemiBold">
+                                        <Button x:Name="BtnDropLyricColor" Padding="14,0" Height="36" CornerRadius="18" Background="Transparent" BorderThickness="0" Foreground="White" FontSize="12.5" FontWeight="SemiBold">
                                             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                                <TextBlock x:Name="TxtDropLyricActiveAnim" Text="微弹放大 (弹性缩放)" VerticalAlignment="Center"/>
+                                                <TextBlock x:Name="TxtDropLyricColor" Text="动态黑白" VerticalAlignment="Center"/>
                                                 <TextBlock Text="▾" FontSize="10.5" Foreground="#A8FFFFFF" VerticalAlignment="Center"/>
                                             </StackPanel>
                                         </Button>
                                     </local:LiquidGlassControl>
                                 </StackPanel>
 
-                                <StackPanel Grid.Row="2" Grid.Column="0" Spacing="6" HorizontalAlignment="Stretch">
-                                    <StackPanel Orientation="Horizontal" Spacing="8">
-                                        <TextBlock Text="歌词字号大小" FontSize="12" FontWeight="SemiBold" Foreground="#CCFFFFFF"/>
-                                        <TextBlock x:Name="TxtLyricFontScale" Text="100%" FontSize="12" FontWeight="Bold" Foreground="#FFFFFFFF"/>
-                                    </StackPanel>
-                                    <Slider x:Name="LyricFontSizeSlider" Minimum="75" Maximum="155" Value="100" StepFrequency="5" Width="220" HorizontalAlignment="Left"/>
+                                <!-- Row 2: 英文字体 (独立一行) | 排列方式 -->
+                                <StackPanel Grid.Row="2" Grid.Column="0" Spacing="6" HorizontalAlignment="Left">
+                                    <TextBlock Text="英文字体" FontSize="12" FontWeight="SemiBold" Foreground="#CCFFFFFF"/>
+                                    <local:LiquidGlassControl x:Name="DropWrapLyricFontLatin" DisableAutoSafePadding="True" Padding="0" Height="36"
+                                                              HorizontalAlignment="Left" InsetDipOverride="6"
+                                                              GlassCornerRadius="18" BlurAmount="2.0" RefThickness="18" TintOpacity="0.14">
+                                        <Button x:Name="BtnDropLyricFontLatin" Padding="14,0" Height="36" CornerRadius="18" Background="Transparent" BorderThickness="0" Foreground="White" FontSize="13" FontWeight="SemiBold">
+                                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                <TextBlock x:Name="TxtDropLyricFontLatin" Text="Segoe UI Variable" VerticalAlignment="Center"/>
+                                                <TextBlock Text="▾" FontSize="10.5" Foreground="#A8FFFFFF" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Button>
+                                    </local:LiquidGlassControl>
                                 </StackPanel>
 
                                 <StackPanel Grid.Row="2" Grid.Column="1" Spacing="6" HorizontalAlignment="Left">
-                                    <TextBlock Text="歌词排列方式" FontSize="12" FontWeight="SemiBold" Foreground="#CCFFFFFF"/>
+                                    <TextBlock Text="排列方式" FontSize="12" FontWeight="SemiBold" Foreground="#CCFFFFFF"/>
                                     <local:LiquidGlassControl x:Name="DropWrapLyricAlign" DisableAutoSafePadding="True" Padding="0" Height="36"
                                                               HorizontalAlignment="Left" InsetDipOverride="6"
                                                               GlassCornerRadius="18" BlurAmount="2.0" RefThickness="18" TintOpacity="0.14">
@@ -619,6 +605,58 @@
                                                 <TextBlock Text="▾" FontSize="10.5" Foreground="#A8FFFFFF" VerticalAlignment="Center"/>
                                             </StackPanel>
                                         </Button>
+                                    </local:LiquidGlassControl>
+                                </StackPanel>
+
+                                <!-- Row 3: 滚动动画 | 唱句动画 -->
+                                <StackPanel Grid.Row="3" Grid.Column="0" Spacing="6" HorizontalAlignment="Left">
+                                    <TextBlock Text="滚动动画" FontSize="12" FontWeight="SemiBold" Foreground="#CCFFFFFF"/>
+                                    <local:LiquidGlassControl x:Name="DropWrapLyricScrollAnim" DisableAutoSafePadding="True" Padding="0" Height="36"
+                                                              HorizontalAlignment="Left" InsetDipOverride="6"
+                                                              GlassCornerRadius="18" BlurAmount="2.0" RefThickness="18" TintOpacity="0.14">
+                                        <Button x:Name="BtnDropLyricScrollAnim" Padding="14,0" Height="36" CornerRadius="18" Background="Transparent" BorderThickness="0" Foreground="White" FontSize="12.5" FontWeight="SemiBold">
+                                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                <TextBlock x:Name="TxtDropLyricScrollAnim" Text="苹果弹簧" VerticalAlignment="Center"/>
+                                                <TextBlock Text="▾" FontSize="10.5" Foreground="#A8FFFFFF" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Button>
+                                    </local:LiquidGlassControl>
+                                </StackPanel>
+
+                                <StackPanel Grid.Row="3" Grid.Column="1" Spacing="6" HorizontalAlignment="Left">
+                                    <TextBlock Text="唱句动画" FontSize="12" FontWeight="SemiBold" Foreground="#CCFFFFFF"/>
+                                    <local:LiquidGlassControl x:Name="DropWrapLyricActiveAnim" DisableAutoSafePadding="True" Padding="0" Height="36"
+                                                              HorizontalAlignment="Left" InsetDipOverride="6"
+                                                              GlassCornerRadius="18" BlurAmount="2.0" RefThickness="18" TintOpacity="0.14">
+                                        <Button x:Name="BtnDropLyricActiveAnim" Padding="14,0" Height="36" CornerRadius="18" Background="Transparent" BorderThickness="0" Foreground="White" FontSize="12.5" FontWeight="SemiBold">
+                                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                <TextBlock x:Name="TxtDropLyricActiveAnim" Text="弹性浮现" VerticalAlignment="Center"/>
+                                                <TextBlock Text="▾" FontSize="10.5" Foreground="#A8FFFFFF" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Button>
+                                    </local:LiquidGlassControl>
+                                </StackPanel>
+
+                                <!-- Row 4: 歌词字号 (液态玻璃滑块) -->
+                                <StackPanel Grid.Row="4" Grid.Column="0" Grid.ColumnSpan="2" Spacing="6" HorizontalAlignment="Left">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <TextBlock Text="歌词字号" FontSize="12" FontWeight="SemiBold" Foreground="#CCFFFFFF"/>
+                                        <TextBlock x:Name="TxtLyricFontScale" Text="100%" FontSize="12" FontWeight="Bold" Foreground="#FFFFFFFF"/>
+                                    </StackPanel>
+                                    <local:LiquidGlassControl DisableAutoSafePadding="True" Padding="14,4" Height="36" InsetDipOverride="5"
+                                                              GlassCornerRadius="18" BlurAmount="2.0" RefThickness="16" TintOpacity="0.14">
+                                        <Slider x:Name="LyricFontSizeSlider" Minimum="75" Maximum="155" Value="100" StepFrequency="5" Width="260" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                            <Slider.Resources>
+                                                <SolidColorBrush x:Key="SliderTrackValueFill" Color="#E6FFFFFF"/>
+                                                <SolidColorBrush x:Key="SliderTrackValueFillPointerOver" Color="#FFFFFFFF"/>
+                                                <SolidColorBrush x:Key="SliderTrackValueFillPressed" Color="#FFFFFFFF"/>
+                                                <SolidColorBrush x:Key="SliderTrackFill" Color="#38FFFFFF"/>
+                                                <SolidColorBrush x:Key="SliderTrackFillPointerOver" Color="#48FFFFFF"/>
+                                                <SolidColorBrush x:Key="SliderThumbBackground" Color="#F4FFFFFF"/>
+                                                <SolidColorBrush x:Key="SliderThumbBackgroundPointerOver" Color="#FFFFFFFF"/>
+                                                <SolidColorBrush x:Key="SliderThumbBackgroundPressed" Color="#E0FFFFFF"/>
+                                            </Slider.Resources>
+                                        </Slider>
                                     </local:LiquidGlassControl>
                                 </StackPanel>
                             </Grid>

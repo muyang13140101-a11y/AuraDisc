@@ -182,17 +182,18 @@ public sealed partial class LyricsViewControl : UserControl
             if (offset == 0)
             {
                 var mainHost = new Grid();
-                mainHost.Children.Add(tb);
+                // Glow sits STRICTLY BEHIND the razor-sharp native DirectWrite TextBlock (with generous 36px margin so blur NEVER clips into a box!)
                 glyphHdrImg = new Image
                 {
                     Stretch = Stretch.None,
                     HorizontalAlignment = HorizontalAlignment.Left,
                     VerticalAlignment = VerticalAlignment.Top,
-                    Margin = new Thickness(-20, -18, -20, -18),
+                    Margin = new Thickness(-36, -36, -36, -36),
                     IsHitTestVisible = false,
                     Visibility = Visibility.Collapsed,
                 };
                 mainHost.Children.Add(glyphHdrImg);
+                mainHost.Children.Add(tb);
                 textStack.Children.Add(mainHost);
             }
             else
@@ -209,7 +210,7 @@ public sealed partial class LyricsViewControl : UserControl
             {
                 IsHitTestVisible = false,
                 Background = new SolidColorBrush(Colors.Transparent),
-                Visibility = offset == 0 ? Visibility.Collapsed : Visibility.Visible,
+                Visibility = Visibility.Collapsed,
             };
             rowGrid.Children.Add(blurOverlay);
 
@@ -242,12 +243,9 @@ public sealed partial class LyricsViewControl : UserControl
                 BlurOverlay = blurOverlay,
                 GlyphHdrImage = glyphHdrImg,
             };
-            // CRITICAL: NEVER attach CompositionBackdropBrush blur surface to active slot (offset == 0),
-            // otherwise DirectComposition draws a faint rectangular box behind the active lyric line on dark covers!
-            if (offset != 0)
-            {
-                AttachBlurVisual(slot, blurOverlay);
-            }
+            // Do NOT attach CompositionBackdropBrush blur rectangles to any lyric slot —
+            // rectangular BackdropBrush surfaces create faint visible boxes on dark/solid covers.
+            // Depth hierarchy is achieved purely through clean typography weight, size, and opacity!
 
             btn.Click += (_, _) =>
             {
@@ -810,11 +808,11 @@ public sealed partial class LyricsViewControl : UserControl
         if (nextIdx < 0) nextIdx = 0;
         if (nextIdx == _activeIndex)
         {
-            // Smooth ~20fps per-character HDR luminance sweep across the active lyric line
-            if (!_manualScrollPaused && _activeIndex >= 0 && _activeIndex < _lines.Count)
+            // Only animate subtle behind-glyph halo when user explicitly selects "glow" active animation
+            if (_activeAnimMode == "glow" && !_manualScrollPaused && _activeIndex >= 0 && _activeIndex < _lines.Count)
             {
                 long nowTick = System.Diagnostics.Stopwatch.GetTimestamp();
-                if ((nowTick - _lastGlyphGlowTick) * 1000.0 / System.Diagnostics.Stopwatch.Frequency >= 48.0)
+                if ((nowTick - _lastGlyphGlowTick) * 1000.0 / System.Diagnostics.Stopwatch.Frequency >= 64.0)
                 {
                     _lastGlyphGlowTick = nowTick;
                     var centerSlot = _slots.FirstOrDefault(s => s.Offset == 0);
@@ -893,51 +891,82 @@ public sealed partial class LyricsViewControl : UserControl
             var textVisual = ElementCompositionPreview.GetElementVisual(slot.Block);
             var comp = textVisual.Compositor;
             int dist = Math.Abs(slot.Offset);
-            float startY = stepDirection > 0 ? 18f : -18f;
+            int orderFromTop = slot.Offset + 4; // 0..8
+            float startY = stepDirection > 0 ? 26f : -26f;
 
             if (_scrollAnimMode == "snappy")
             {
-                var ease = comp.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0.0f), new Vector2(0.0f, 1.0f));
+                // 极速直达: zero-delay crisp exponential settle (140ms)
+                var ease = comp.CreateCubicBezierEasingFunction(new Vector2(0.16f, 1.0f), new Vector2(0.30f, 1.0f));
                 var kf = comp.CreateScalarKeyFrameAnimation();
-                kf.Duration = TimeSpan.FromMilliseconds(150);
-                kf.InsertKeyFrame(0.0f, startY * 0.7f);
+                kf.Duration = TimeSpan.FromMilliseconds(140);
+                kf.InsertKeyFrame(0.0f, startY * 0.65f);
                 kf.InsertKeyFrame(1.0f, 0.0f, ease);
                 textVisual.StartAnimation("Offset.Y", kf);
             }
             else if (_scrollAnimMode == "spring")
             {
+                // 苹果弹簧 (AMLL / Apple Music Staggered Spring Physics):
+                // Authentic mass-spring-damper with staggered delay per line relative to active center!
                 var spring = comp.CreateSpringScalarAnimation();
-                spring.InitialValue = startY;
+                spring.InitialValue = startY * (1.0f + dist * 0.08f);
                 spring.FinalValue = 0f;
-                spring.DampingRatio = 0.82f;
-                spring.Period = TimeSpan.FromMilliseconds(110);
+                spring.DampingRatio = 0.72f;
+                spring.Period = TimeSpan.FromMilliseconds(118);
+                spring.DelayTime = TimeSpan.FromMilliseconds(dist * 26);
                 textVisual.StartAnimation("Offset.Y", spring);
             }
-            else if (_scrollAnimMode == "wave" || _scrollAnimMode == "cascade")
+            else if (_scrollAnimMode == "wave")
             {
-                var ease = comp.CreateCubicBezierEasingFunction(new Vector2(0.22f, 1.0f), new Vector2(0.36f, 1.0f));
-                var kf = comp.CreateScalarKeyFrameAnimation();
-                kf.Duration = TimeSpan.FromMilliseconds(_scrollAnimMode == "cascade" ? 420 : 360);
-                kf.DelayTime = TimeSpan.FromMilliseconds(dist * (_scrollAnimMode == "cascade" ? 28 : 20));
-                kf.InsertKeyFrame(0.0f, startY * 1.15f);
-                kf.InsertKeyFrame(1.0f, 0.0f, ease);
-                textVisual.StartAnimation("Offset.Y", kf);
+                // 涟漪波浪: AMLL ripple wave with staggered vertical crest + subtle horizontal wave sway
+                var ease = comp.CreateCubicBezierEasingFunction(new Vector2(0.20f, 1.0f), new Vector2(0.32f, 1.0f));
+                var kfY = comp.CreateScalarKeyFrameAnimation();
+                kfY.Duration = TimeSpan.FromMilliseconds(460);
+                kfY.DelayTime = TimeSpan.FromMilliseconds(dist * 38);
+                kfY.InsertKeyFrame(0.0f, startY * 1.25f);
+                kfY.InsertKeyFrame(0.62f, -startY * 0.14f, ease);
+                kfY.InsertKeyFrame(1.0f, 0.0f, ease);
+                textVisual.StartAnimation("Offset.Y", kfY);
+
+                var kfX = comp.CreateScalarKeyFrameAnimation();
+                kfX.Duration = TimeSpan.FromMilliseconds(460);
+                kfX.DelayTime = TimeSpan.FromMilliseconds(dist * 38);
+                float sway = (slot.Offset % 2 == 0 ? 1f : -1f) * (dist == 0 ? 4f : 7f);
+                kfX.InsertKeyFrame(0.0f, sway);
+                kfX.InsertKeyFrame(0.55f, -sway * 0.35f, ease);
+                kfX.InsertKeyFrame(1.0f, 0.0f, ease);
+                textVisual.StartAnimation("Offset.X", kfX);
+            }
+            else if (_scrollAnimMode == "cascade")
+            {
+                // 瀑布落差: top-to-bottom sequential relay cascade with elastic landing
+                var spring = comp.CreateSpringScalarAnimation();
+                spring.InitialValue = startY * 1.35f;
+                spring.FinalValue = 0f;
+                spring.DampingRatio = 0.78f;
+                spring.Period = TimeSpan.FromMilliseconds(130);
+                int cascadeIdx = stepDirection > 0 ? orderFromTop : (8 - orderFromTop);
+                spring.DelayTime = TimeSpan.FromMilliseconds(cascadeIdx * 32);
+                textVisual.StartAnimation("Offset.Y", spring);
             }
             else if (_scrollAnimMode == "float")
             {
+                // 云端漂浮: weightless low-stiffness float with long serene settle
+                var spring = comp.CreateSpringScalarAnimation();
+                spring.InitialValue = startY * 1.45f;
+                spring.FinalValue = 0f;
+                spring.DampingRatio = 0.88f;
+                spring.Period = TimeSpan.FromMilliseconds(185);
+                spring.DelayTime = TimeSpan.FromMilliseconds(dist * 22);
+                textVisual.StartAnimation("Offset.Y", spring);
+            }
+            else // "silk" (丝绸缓动: Apple Music critically-damped silk glide)
+            {
                 var ease = comp.CreateCubicBezierEasingFunction(new Vector2(0.16f, 1.0f), new Vector2(0.30f, 1.0f));
                 var kf = comp.CreateScalarKeyFrameAnimation();
-                kf.Duration = TimeSpan.FromMilliseconds(480);
-                kf.InsertKeyFrame(0.0f, startY * 1.30f);
-                kf.InsertKeyFrame(1.0f, 0.0f, ease);
-                textVisual.StartAnimation("Offset.Y", kf);
-            }
-            else // "silk" & legacy "smooth"
-            {
-                var ease = comp.CreateCubicBezierEasingFunction(new Vector2(0.22f, 1.0f), new Vector2(0.36f, 1.0f));
-                var kf = comp.CreateScalarKeyFrameAnimation();
-                kf.Duration = TimeSpan.FromMilliseconds(380);
-                kf.InsertKeyFrame(0.0f, startY);
+                kf.Duration = TimeSpan.FromMilliseconds(460);
+                kf.DelayTime = TimeSpan.FromMilliseconds(dist * 16);
+                kf.InsertKeyFrame(0.0f, startY * 1.1f);
                 kf.InsertKeyFrame(1.0f, 0.0f, ease);
                 textVisual.StartAnimation("Offset.Y", kf);
             }
@@ -988,42 +1017,43 @@ public sealed partial class LyricsViewControl : UserControl
 
         if (dist == 0)
         {
-            targetScale = _activeAnimMode == "pop" ? 1.03f : (_activeAnimMode == "calm" ? 1.00f : 1.02f);
+            // Keep resting Scale at EXACT 1.0f so DirectWrite glyphs remain 100% pixel-snapped razor-sharp (Apple Music clarity)!
+            targetScale = 1.0f;
             targetOpacity = hasText ? 1.0f : 0.0f;
             targetBlur = 0.0f;
-            fontSize = 22.5;
+            fontSize = 24.5;
             weight = FontWeights.Bold;
         }
         else if (dist == 1)
         {
-            targetScale = 0.99f;
-            targetOpacity = hasText ? 0.72f : 0.0f;
-            targetBlur = 1.2f;
-            fontSize = 20.0;
+            targetScale = 1.0f;
+            targetOpacity = hasText ? 0.62f : 0.0f;
+            targetBlur = 0.0f;
+            fontSize = 19.5;
             weight = FontWeights.SemiBold;
         }
         else if (dist == 2)
         {
-            targetScale = 0.96f;
-            targetOpacity = hasText ? 0.46f : 0.0f;
-            targetBlur = 2.4f;
-            fontSize = 18.5;
+            targetScale = 1.0f;
+            targetOpacity = hasText ? 0.38f : 0.0f;
+            targetBlur = 0.0f;
+            fontSize = 18.0;
             weight = FontWeights.SemiBold;
         }
         else if (dist == 3)
         {
-            targetScale = 0.93f;
-            targetOpacity = hasText ? 0.25f : 0.0f;
-            targetBlur = 3.8f;
-            fontSize = 17.2;
+            targetScale = 1.0f;
+            targetOpacity = hasText ? 0.20f : 0.0f;
+            targetBlur = 0.0f;
+            fontSize = 16.8;
             weight = FontWeights.Normal;
         }
         else
         {
-            targetScale = 0.90f;
-            targetOpacity = hasText ? 0.11f : 0.0f;
-            targetBlur = 5.2f;
-            fontSize = 16.0;
+            targetScale = 1.0f;
+            targetOpacity = hasText ? 0.09f : 0.0f;
+            targetBlur = 0.0f;
+            fontSize = 15.8;
             weight = FontWeights.Normal;
         }
 
@@ -1032,6 +1062,8 @@ public sealed partial class LyricsViewControl : UserControl
         slot.Block.FontSize = scaledMain;
         slot.Block.FontWeight = weight;
         slot.Block.Foreground = new SolidColorBrush(mainColor);
+        // ALWAYS keep native DirectWrite TextBlock visible at full clarity!
+        slot.Block.Opacity = 1.0;
 
         slot.PronBlock.FontSize = Math.Round(scaledMain * 0.56, 1);
         slot.PronBlock.Foreground = new SolidColorBrush(Color.FromArgb(dist == 0 ? (byte)215 : (byte)175, mainColor.R, mainColor.G, mainColor.B));
@@ -1039,21 +1071,16 @@ public sealed partial class LyricsViewControl : UserControl
         slot.TransBlock.FontSize = Math.Round(scaledMain * 0.68, 1);
         slot.TransBlock.Foreground = new SolidColorBrush(Color.FromArgb(dist == 0 ? (byte)232 : (byte)195, mainColor.R, mainColor.G, mainColor.B));
 
-        // TRUE Per-Glyph / Per-Character HDR Optical Glow via Win2D CanvasTextLayout + GPU GaussianBlurEffect
-        // (ZERO rectangular DropShadow box around the sentence!)
-        if (dist == 0 && hasText && slot.GlyphHdrImage != null)
+        // Only render optional behind-glyph soft halo when user explicitly selects "glow" mode;
+        // native DirectWrite TextBlock always stays on top at 100% sharpness with ZERO rectangular box!
+        if (dist == 0 && _activeAnimMode == "glow" && hasText && slot.GlyphHdrImage != null)
         {
-            slot.Block.Opacity = 0.0;
             slot.GlyphHdrImage.Visibility = Visibility.Visible;
             RenderPerGlyphHdrGlow(slot, mainColor);
         }
-        else
+        else if (slot.GlyphHdrImage != null)
         {
-            slot.Block.Opacity = 1.0;
-            if (slot.GlyphHdrImage != null)
-            {
-                slot.GlyphHdrImage.Visibility = Visibility.Collapsed;
-            }
+            slot.GlyphHdrImage.Visibility = Visibility.Collapsed;
         }
 
         if (slot.BlurProps != null)
@@ -1063,73 +1090,104 @@ public sealed partial class LyricsViewControl : UserControl
 
         var visual = ElementCompositionPreview.GetElementVisual(slot.Button);
         var compositor = visual.Compositor;
-        visual.CenterPoint = new Vector3(0f, 18f, 0f);
+        float centerX = _textAlignmentMode == "center" ? (float)(slot.Button.ActualWidth * 0.5)
+                      : (_textAlignmentMode == "right" ? (float)slot.Button.ActualWidth : 0f);
+        visual.CenterPoint = new Vector3(centerX, 18f, 0f);
 
         if (!animateTransition)
         {
             visual.Scale = new Vector3(targetScale, targetScale, 1.0f);
             visual.Opacity = targetOpacity;
+            visual.Offset = new Vector3(0f, 0f, 0f);
             return;
         }
 
         AnimateSlotTextSlide(slot, stepDirection);
 
-        var smoothEase = compositor.CreateCubicBezierEasingFunction(new Vector2(0.22f, 1.0f), new Vector2(0.36f, 1.0f));
-        if (dist == 0 && _activeAnimMode == "pop")
+        var smoothEase = compositor.CreateCubicBezierEasingFunction(new Vector2(0.18f, 1.0f), new Vector2(0.32f, 1.0f));
+        if (dist == 0 && _activeAnimMode == "pop" && hasText)
         {
+            // 弹性浮现: Apple Music spring pop (0.94 -> elastic overshoot -> crisp 1.00) + subtle upward lift
             var scaleAnim = compositor.CreateSpringVector3Animation();
             scaleAnim.Target = "Scale";
-            scaleAnim.DampingRatio = 0.78f;
-            scaleAnim.Period = TimeSpan.FromMilliseconds(95);
-            scaleAnim.FinalValue = new Vector3(targetScale, targetScale, 1.0f);
+            scaleAnim.InitialValue = new Vector3(0.94f, 0.94f, 1.0f);
+            scaleAnim.FinalValue = new Vector3(1.0f, 1.0f, 1.0f);
+            scaleAnim.DampingRatio = 0.62f;
+            scaleAnim.Period = TimeSpan.FromMilliseconds(105);
             visual.StartAnimation("Scale", scaleAnim);
+
+            var liftAnim = compositor.CreateSpringScalarAnimation();
+            liftAnim.InitialValue = 7.0f;
+            liftAnim.FinalValue = 0.0f;
+            liftAnim.DampingRatio = 0.72f;
+            liftAnim.Period = TimeSpan.FromMilliseconds(115);
+            visual.StartAnimation("Offset.Y", liftAnim);
         }
         else if (dist == 0 && _activeAnimMode == "pulse" && hasText)
         {
+            // 节拍脉动: dual-beat rhythmic heartbeat scale settling cleanly at 1.00
             var scaleAnim = compositor.CreateVector3KeyFrameAnimation();
-            scaleAnim.Duration = TimeSpan.FromMilliseconds(460);
-            scaleAnim.InsertKeyFrame(0.0f, new Vector3(0.98f, 0.98f, 1.0f));
-            scaleAnim.InsertKeyFrame(0.45f, new Vector3(1.055f, 1.055f, 1.0f), smoothEase);
-            scaleAnim.InsertKeyFrame(1.0f, new Vector3(targetScale, targetScale, 1.0f), smoothEase);
+            scaleAnim.Duration = TimeSpan.FromMilliseconds(560);
+            scaleAnim.InsertKeyFrame(0.0f, new Vector3(0.95f, 0.95f, 1.0f));
+            scaleAnim.InsertKeyFrame(0.30f, new Vector3(1.055f, 1.055f, 1.0f), smoothEase);
+            scaleAnim.InsertKeyFrame(0.55f, new Vector3(0.985f, 0.985f, 1.0f), smoothEase);
+            scaleAnim.InsertKeyFrame(0.78f, new Vector3(1.022f, 1.022f, 1.0f), smoothEase);
+            scaleAnim.InsertKeyFrame(1.0f, new Vector3(1.0f, 1.0f, 1.0f), smoothEase);
             visual.StartAnimation("Scale", scaleAnim);
         }
         else if (dist == 0 && _activeAnimMode == "focus" && hasText)
         {
+            // 电影景深: fast cinema autofocus snap from soft depth plane into razor focus
+            var cinemaEase = compositor.CreateCubicBezierEasingFunction(new Vector2(0.12f, 0.98f), new Vector2(0.24f, 1.0f));
             var scaleAnim = compositor.CreateVector3KeyFrameAnimation();
-            scaleAnim.Duration = TimeSpan.FromMilliseconds(340);
-            scaleAnim.InsertKeyFrame(0.0f, new Vector3(0.95f, 0.95f, 1.0f));
-            scaleAnim.InsertKeyFrame(1.0f, new Vector3(1.035f, 1.035f, 1.0f), smoothEase);
+            scaleAnim.Duration = TimeSpan.FromMilliseconds(380);
+            scaleAnim.InsertKeyFrame(0.0f, new Vector3(0.91f, 0.91f, 1.0f));
+            scaleAnim.InsertKeyFrame(1.0f, new Vector3(1.0f, 1.0f, 1.0f), cinemaEase);
             visual.StartAnimation("Scale", scaleAnim);
         }
         else
         {
-            var scaleAnim = compositor.CreateVector3KeyFrameAnimation();
-            scaleAnim.Duration = TimeSpan.FromMilliseconds(_activeAnimMode == "calm" ? 240 : 320);
-            scaleAnim.InsertKeyFrame(1.0f, new Vector3(targetScale, targetScale, 1.0f), smoothEase);
-            visual.StartAnimation("Scale", scaleAnim);
+            visual.Scale = new Vector3(1.0f, 1.0f, 1.0f);
         }
 
         if (dist == 0 && _activeAnimMode == "sweep" && hasText)
         {
+            // 流光扫入: horizontal light-beam glide-in with crisp settle
             var sweepSlide = compositor.CreateScalarKeyFrameAnimation();
-            sweepSlide.Duration = TimeSpan.FromMilliseconds(380);
-            sweepSlide.InsertKeyFrame(0.0f, -12.0f);
+            sweepSlide.Duration = TimeSpan.FromMilliseconds(420);
+            sweepSlide.InsertKeyFrame(0.0f, -20.0f);
             sweepSlide.InsertKeyFrame(1.0f, 0.0f, smoothEase);
             visual.StartAnimation("Offset.X", sweepSlide);
+        }
+        else if (dist == 0)
+        {
+            visual.Offset = new Vector3(0f, visual.Offset.Y, 0f);
         }
 
         var opacityAnim = compositor.CreateScalarKeyFrameAnimation();
         if (dist == 0 && _activeAnimMode == "glow" && hasText)
         {
-            opacityAnim.Duration = TimeSpan.FromMilliseconds(520);
-            opacityAnim.InsertKeyFrame(0.0f, 0.68f);
-            opacityAnim.InsertKeyFrame(0.5f, 1.0f, smoothEase);
-            opacityAnim.InsertKeyFrame(1.0f, 0.98f, smoothEase);
+            opacityAnim.Duration = TimeSpan.FromMilliseconds(560);
+            opacityAnim.InsertKeyFrame(0.0f, 0.55f);
+            opacityAnim.InsertKeyFrame(0.45f, 1.0f, smoothEase);
+            opacityAnim.InsertKeyFrame(1.0f, 1.0f, smoothEase);
         }
         else if (dist == 0 && _activeAnimMode == "sweep" && hasText)
         {
+            opacityAnim.Duration = TimeSpan.FromMilliseconds(420);
+            opacityAnim.InsertKeyFrame(0.0f, 0.25f);
+            opacityAnim.InsertKeyFrame(1.0f, 1.0f, smoothEase);
+        }
+        else if (dist == 0 && _activeAnimMode == "focus" && hasText)
+        {
             opacityAnim.Duration = TimeSpan.FromMilliseconds(380);
-            opacityAnim.InsertKeyFrame(0.0f, 0.42f);
+            opacityAnim.InsertKeyFrame(0.0f, 0.35f);
+            opacityAnim.InsertKeyFrame(1.0f, 1.0f, smoothEase);
+        }
+        else if (dist == 0 && _activeAnimMode == "calm" && hasText)
+        {
+            opacityAnim.Duration = TimeSpan.FromMilliseconds(480);
+            opacityAnim.InsertKeyFrame(0.0f, 0.45f);
             opacityAnim.InsertKeyFrame(1.0f, 1.0f, smoothEase);
         }
         else
@@ -1141,9 +1199,9 @@ public sealed partial class LyricsViewControl : UserControl
     }
 
     /// <summary>
-    /// Renders TRUE per-glyph / per-character HDR luminous text glow directly on the vector glyph shapes
-    /// using Win2D CanvasTextLayout + GPU GaussianBlurEffect (ZERO rectangular bounding box around the line!).
-    /// Characters progressively illuminate with a subtle HDR brilliance wave synced to playback progress.
+    /// Renders a subtle native-HiDPI behind-glyph optical halo ONLY in "glow" mode.
+    /// Uses generous 36 DIP padding (> 3*sigma) so the blur NEVER clips into a rectangular box,
+    /// while native DirectWrite TextBlock always renders razor-sharp foreground text on top.
     /// </summary>
     private void RenderPerGlyphHdrGlow(LyricSlot slot, Color mainColor)
     {
@@ -1152,7 +1210,6 @@ public sealed partial class LyricsViewControl : UserControl
         if (string.IsNullOrWhiteSpace(text))
         {
             slot.GlyphHdrImage.Visibility = Visibility.Collapsed;
-            slot.Block.Opacity = 1.0;
             return;
         }
 
@@ -1161,8 +1218,9 @@ public sealed partial class LyricsViewControl : UserControl
             double availW = LyricsViewport != null && LyricsViewport.ActualWidth > 60
                 ? Math.Max(180, LyricsViewport.ActualWidth - 24)
                 : 460;
-            const float padX = 20f;
-            const float padY = 18f;
+            const float padX = 36f;
+            const float padY = 36f;
+            float dpi = (float)(96.0 * Math.Max(1.0, XamlRoot?.RasterizationScale ?? 1.0));
 
             var device = CanvasDevice.GetSharedDevice();
             var hAlign = _textAlignmentMode switch
@@ -1190,86 +1248,40 @@ public sealed partial class LyricsViewControl : UserControl
             };
 
             using var layout = new CanvasTextLayout(device, text, fmt, (float)availW, 420f);
-            float boundsW = Math.Max(40f, (float)Math.Ceiling(Math.Max(layout.LayoutBounds.Width, availW)));
-            float boundsH = Math.Max(28f, (float)Math.Ceiling(layout.LayoutBounds.Height + 6f));
-            int imgW = Math.Clamp((int)Math.Ceiling(boundsW + padX * 2f), 64, 2048);
-            int imgH = Math.Clamp((int)Math.Ceiling(boundsH + padY * 2f), 48, 800);
+            float dipW = Math.Clamp((float)Math.Ceiling(Math.Max(layout.LayoutBounds.Width, availW) + padX * 2f), 80f, 1600f);
+            float dipH = Math.Clamp((float)Math.Ceiling(layout.LayoutBounds.Height + 6f + padY * 2f), 64f, 600f);
 
-            // Compute per-character karaoke/HDR progression along the active lyric line
-            double lineProgress = 1.0;
-            if (_activeIndex >= 0 && _activeIndex < _lines.Count)
-            {
-                long startMs = _lines[_activeIndex].TimeMs;
-                long nextMs = (_activeIndex + 1 < _lines.Count)
-                    ? Math.Max(startMs + 800, _lines[_activeIndex + 1].TimeMs)
-                    : startMs + 3600;
-                double dur = Math.Max(600.0, Math.Min(12000.0, nextMs - startMs));
-                lineProgress = Math.Clamp((_lastPositionMs - startMs) / dur, 0.0, 1.0);
-            }
-
-            int totalChars = text.Length;
-            int litCharCount = Math.Clamp((int)Math.Ceiling(totalChars * lineProgress), 1, Math.Max(1, totalChars));
-
-            // 1. Render ONLY the glyph silhouettes onto a transparent offscreen target for pure per-glyph bloom
-            using var glyphMaskRt = new CanvasRenderTarget(device, imgW, imgH, 96f);
+            using var glyphMaskRt = new CanvasRenderTarget(device, dipW, dipH, dpi);
             using (var gds = glyphMaskRt.CreateDrawingSession())
             {
                 gds.Clear(Colors.Transparent);
                 Color glowTint = _isLightCover
-                    ? Color.FromArgb(80, mainColor.R, mainColor.G, mainColor.B)
-                    : Color.FromArgb(210, 255, 255, 255);
-                // Highlight already-sung glyphs brighter in the glow mask!
-                layout.SetColor(0, totalChars, Color.FromArgb((byte)(glowTint.A * 0.48), glowTint.R, glowTint.G, glowTint.B));
-                if (litCharCount > 0)
-                {
-                    layout.SetColor(0, litCharCount, glowTint);
-                }
+                    ? Color.FromArgb(64, mainColor.R, mainColor.G, mainColor.B)
+                    : Color.FromArgb(145, 255, 255, 255);
                 gds.DrawTextLayout(layout, padX, padY, glowTint);
             }
 
-            // 2. Composite two-tier pure-glyph HDR optical bloom + razor-sharp per-character foreground glyphs
             if (slot.GlyphHdrSource == null
-                || (int)slot.GlyphHdrSource.SizeInPixels.Width != imgW
-                || (int)slot.GlyphHdrSource.SizeInPixels.Height != imgH)
+                || Math.Abs(slot.GlyphHdrSource.Size.Width - dipW) > 1.0
+                || Math.Abs(slot.GlyphHdrSource.Size.Height - dipH) > 1.0
+                || Math.Abs(slot.GlyphHdrSource.Dpi - dpi) > 0.5f)
             {
-                slot.GlyphHdrSource = new CanvasImageSource(device, imgW, imgH, 96f);
+                slot.GlyphHdrSource = new CanvasImageSource(device, dipW, dipH, dpi);
                 slot.GlyphHdrImage.Source = slot.GlyphHdrSource;
             }
 
             using var ds = slot.GlyphHdrSource.CreateDrawingSession(Colors.Transparent);
-            using var wideBloom = new GaussianBlurEffect
+            using var softBloom = new GaussianBlurEffect
             {
                 Source = glyphMaskRt,
-                BlurAmount = _isLightCover ? 3.5f : 7.2f,
+                BlurAmount = _isLightCover ? 3.2f : 6.0f,
                 BorderMode = EffectBorderMode.Soft,
                 Optimization = EffectOptimization.Balanced,
             };
-            using var tightBloom = new GaussianBlurEffect
-            {
-                Source = glyphMaskRt,
-                BlurAmount = _isLightCover ? 1.4f : 2.8f,
-                BorderMode = EffectBorderMode.Soft,
-                Optimization = EffectOptimization.Speed,
-            };
-            ds.DrawImage(wideBloom);
-            ds.DrawImage(tightBloom);
-
-            // Foreground crisp glyphs: sung characters full HDR luminance, upcoming characters slightly softer
-            Color unsungCol = Color.FromArgb(
-                (byte)Math.Round(mainColor.A * 0.72),
-                mainColor.R,
-                mainColor.G,
-                mainColor.B);
-            layout.SetColor(0, totalChars, unsungCol);
-            if (litCharCount > 0)
-            {
-                layout.SetColor(0, litCharCount, mainColor);
-            }
-            ds.DrawTextLayout(layout, padX, padY, mainColor);
+            ds.DrawImage(softBloom);
         }
         catch
         {
-            slot.Block.Opacity = 1.0;
             if (slot.GlyphHdrImage != null) slot.GlyphHdrImage.Visibility = Visibility.Collapsed;
         }
     }

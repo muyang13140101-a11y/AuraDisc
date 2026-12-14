@@ -326,6 +326,7 @@ public sealed partial class MainWindow : Window
         _lastHudActivityTick = _lastTick;
         Activated += (_, args) => GpuAdaptiveScheduler.IsMainWindowActive = args.WindowActivationState != WindowActivationState.Deactivated;
         CompositionTarget.Rendering += OnCompositionRendering;
+        HookBackgroundExportToast();
         LoadSavedLyricStyle();
         // Screensaver IPC named pipe disabled while screensaver mode is paused (zero unnecessary background listeners).
 
@@ -1648,7 +1649,7 @@ public sealed partial class MainWindow : Window
                     NativeCore.spinora_l3_update_cd_back_inlay(title, artist, album, activeLyric, durLabel);
                 }
             }
-            if (PlayPauseBtn != null) PlayPauseBtn.Content = isPlaying ? "\uE769" : "\uE768";
+            SetPlayPauseGlyph(isPlaying);
 
             UpdateProgressUi();
             LyricsView?.UpdatePosition(_positionMs);
@@ -4332,6 +4333,82 @@ public sealed partial class MainWindow : Window
         if (sender is Button b) b.Background = new SolidColorBrush(_isPinned ? Color.FromArgb(68, 255, 255, 255) : Color.FromArgb(34, 255, 255, 255));
     }
 
+    private int _bgExportToastGen;
+    private string? _bgExportToastFilePath;
+
+    private void HookBackgroundExportToast()
+    {
+        if (RootGrid?.FindName("BtnBgExportToast") is Button btnToast)
+        {
+            btnToast.Click += (_, _) =>
+            {
+                string? target = _bgExportToastFilePath;
+                if (!string.IsNullOrWhiteSpace(target) && File.Exists(target))
+                {
+                    try
+                    {
+                        Process.Start(new ProcessStartInfo
+                        {
+                            FileName = "explorer.exe",
+                            Arguments = $"/select,\"{target}\"",
+                            UseShellExecute = true,
+                        });
+                    }
+                    catch { }
+                }
+                if (RootGrid?.FindName("BgExportToastHost") is UIElement host && !BackgroundExportService.IsBusy)
+                {
+                    host.Visibility = Visibility.Collapsed;
+                }
+            };
+        }
+
+        BackgroundExportService.StateChanged += (isBusy, isSuccess, isError, message, outputPath) =>
+        {
+            DispatcherQueue?.TryEnqueue(() =>
+            {
+                if (RootGrid?.FindName("BgExportToastHost") is not UIElement host) return;
+                var txt = RootGrid.FindName("TxtBgExportStatus") as TextBlock;
+                var dot = RootGrid.FindName("BgExportDot") as Ellipse;
+                int gen = ++_bgExportToastGen;
+
+                if (string.IsNullOrWhiteSpace(message) && !isBusy)
+                {
+                    host.Visibility = Visibility.Collapsed;
+                    return;
+                }
+
+                _bgExportToastFilePath = outputPath;
+                if (txt != null) txt.Text = isBusy ? $"后台导出 · {message}" : message;
+                if (dot != null)
+                {
+                    dot.Fill = new SolidColorBrush(
+                        isError ? Color.FromArgb(255, 248, 113, 113)
+                        : isSuccess ? Color.FromArgb(255, 74, 222, 128)
+                        : Color.FromArgb(255, 56, 189, 248));
+                }
+
+                // Show toast when dialog is closed (background export) or whenever export finishes
+                if (!_dialogOpen || isSuccess || isError)
+                {
+                    host.Visibility = Visibility.Visible;
+                }
+
+                if (!isBusy)
+                {
+                    int hideMs = isSuccess ? 7500 : 6000;
+                    _ = Task.Delay(hideMs).ContinueWith(_ => DispatcherQueue?.TryEnqueue(() =>
+                    {
+                        if (_bgExportToastGen == gen && !BackgroundExportService.IsBusy)
+                        {
+                            host.Visibility = Visibility.Collapsed;
+                        }
+                    }));
+                }
+            });
+        };
+    }
+
     private void MinBtn_Click(object sender, RoutedEventArgs e)
     {
         if (_appWindow?.Presenter is OverlappedPresenter op)
@@ -4487,6 +4564,10 @@ public sealed partial class MainWindow : Window
             _closeActiveVerifyModal = null;
             dlg.Content = modalBody;
             _dialogOpen = false;
+            if (BackgroundExportService.IsBusy && RootGrid?.FindName("BgExportToastHost") is UIElement bgHost)
+            {
+                bgHost.Visibility = Visibility.Visible;
+            }
 
             unsafe { NativeCore.spinora_glass_upload_overlay_snapshot_bgra(null, 0f, 0f, 0, 0); }
             if (_playlistsGallery?.Visibility != Visibility.Visible)
@@ -5373,6 +5454,14 @@ public sealed partial class MainWindow : Window
         _convertToSimplified = dlg.ConvertToSimplified;
     }
 
+    private void SetPlayPauseGlyph(bool isPlaying)
+    {
+        if (RootGrid?.FindName("PlayGlyphHost") is UIElement playHost)
+            playHost.Visibility = isPlaying ? Visibility.Collapsed : Visibility.Visible;
+        if (RootGrid?.FindName("PauseGlyphHost") is UIElement pauseHost)
+            pauseHost.Visibility = isPlaying ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private async void PlayPauseBtn_Click(object sender, RoutedEventArgs e)
     {
         if (_isSendingControl) return;
@@ -5390,7 +5479,7 @@ public sealed partial class MainWindow : Window
             // Instant tactile feedback on button, 3D disc, and Dynamic Island
             if (PlayPauseBtn != null)
             {
-                PlayPauseBtn.Content = nextPlaying ? "\uE769" : "\uE768";
+                SetPlayPauseGlyph(nextPlaying);
                 SpringHelper.AnimateScale(PlayPauseBtn, 1.0f, 0.58f, 44, new System.Numerics.Vector3((float)(PlayPauseBtn.ActualWidth * 0.5), (float)(PlayPauseBtn.ActualHeight * 0.5), 0f));
             }
             NativeCore.spinora_l3_set_playing(nextPlaying);

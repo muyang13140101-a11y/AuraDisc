@@ -79,40 +79,40 @@ public sealed partial class SettingsDialog : ContentDialog
 
     private static readonly (string Tag, string Label)[] LyricCjkFontOptions =
     {
-        ("Microsoft YaHei UI", "微软雅黑 UI (中文默认)"),
-        ("DengXian", "等线 DengXian (现代几何)"),
-        ("SimSun", "宋体 SimSun (经典书卷)"),
-        ("NSimSun", "新宋体 NSimSun (印刷工整)"),
-        ("KaiTi", "楷体 KaiTi (诗意手写)"),
-        ("FangSong", "仿宋 FangSong (清雅古风)"),
-        ("SimHei", "黑体 SimHei (醒目厚重)"),
-        ("YouYuan", "幼圆 YouYuan (温润圆体)"),
-        ("LiSu", "隶书 LiSu (东方碑帖)"),
-        ("STZhongsong", "华文中宋 (人文刊物)"),
-        ("STFangsong", "华文仿宋 (清瘦雅致)"),
-        ("STKaiti", "华文楷体 (温婉笔锋)"),
+        ("Microsoft YaHei UI", "微软雅黑"),
+        ("DengXian", "等线"),
+        ("SimSun", "宋体"),
+        ("NSimSun", "新宋体"),
+        ("KaiTi", "楷体"),
+        ("FangSong", "仿宋"),
+        ("SimHei", "黑体"),
+        ("YouYuan", "幼圆"),
+        ("LiSu", "隶书"),
+        ("STZhongsong", "华文中宋"),
+        ("STFangsong", "华文仿宋"),
+        ("STKaiti", "华文楷体"),
     };
 
     private static readonly (string Tag, string Label)[] LyricLatinFontOptions =
     {
-        ("Segoe UI Variable Display", "Segoe UI Variable (英文默认)"),
-        ("Georgia", "Georgia (优雅衬线)"),
-        ("Bahnschrift", "Bahnschrift (工业无衬线)"),
-        ("Calibri", "Calibri (柔和圆润)"),
-        ("Cambria", "Cambria (古典书卷)"),
-        ("Palatino Linotype", "Palatino (杂志刊物)"),
-        ("Garamond", "Garamond (文艺复古)"),
-        ("Trebuchet MS", "Trebuchet MS (轻盈人文)"),
-        ("Verdana", "Verdana (宽距清晰)"),
-        ("Times New Roman", "Times New Roman (经典报刊)"),
-        ("Consolas", "Consolas (等宽代码感)"),
-        ("Cascadia Mono", "Cascadia Mono (现代等宽)"),
+        ("Segoe UI Variable Display", "Segoe UI Variable"),
+        ("Georgia", "Georgia"),
+        ("Bahnschrift", "Bahnschrift"),
+        ("Calibri", "Calibri"),
+        ("Cambria", "Cambria"),
+        ("Palatino Linotype", "Palatino"),
+        ("Garamond", "Garamond"),
+        ("Trebuchet MS", "Trebuchet MS"),
+        ("Verdana", "Verdana"),
+        ("Times New Roman", "Times New Roman"),
+        ("Consolas", "Consolas"),
+        ("Cascadia Mono", "Cascadia Mono"),
     };
 
     private static readonly (string Tag, string Label)[] LyricColorOptions =
     {
-        ("auto", "动态黑白 (随封面自适应)"),
-        ("dynamic", "随封面流光动态取色"),
+        ("auto", "动态黑白"),
+        ("dynamic", "封面流光"),
         ("ink_black", "纯净墨黑"),
         ("deep_navy", "深海藏青"),
         ("wine_red", "暗调酒红"),
@@ -123,22 +123,22 @@ public sealed partial class SettingsDialog : ContentDialog
 
     private static readonly (string Tag, string Label)[] LyricScrollAnimOptions =
     {
-        ("spring", "苹果灵动弹簧 (丝滑居中)"),
-        ("silk", "丝绸缓动流 (Apple Music 曲线)"),
-        ("wave", "涟漪错峰流 (逐行波浪递进)"),
-        ("float", "云端漂浮 (柔缓呼吸)"),
-        ("cascade", "瀑布落差 (弹性层叠)"),
-        ("snappy", "极速直达 (零拖影)"),
+        ("spring", "苹果弹簧"),
+        ("silk", "丝绸缓动"),
+        ("wave", "涟漪波浪"),
+        ("float", "云端漂浮"),
+        ("cascade", "瀑布落差"),
+        ("snappy", "极速直达"),
     };
 
     private static readonly (string Tag, string Label)[] LyricActiveAnimOptions =
     {
-        ("pop", "微弹放大 (丝滑回弹)"),
-        ("glow", "霓虹呼吸 (柔光脉冲)"),
-        ("sweep", "流光扫入 (微移渐显)"),
-        ("pulse", "心律脉动 (双段律动)"),
-        ("focus", "电影景深 (极速聚焦)"),
-        ("calm", "静谧渐变 (纯净平滑)"),
+        ("pop", "弹性浮现"),
+        ("glow", "流光微晕"),
+        ("sweep", "流光扫入"),
+        ("pulse", "节拍脉动"),
+        ("focus", "电影景深"),
+        ("calm", "静谧渐变"),
     };
 
     private static readonly (string Tag, string Label)[] FeedbackTypeOptions =
@@ -295,7 +295,18 @@ public sealed partial class SettingsDialog : ContentDialog
             }
 
             if (root.FindName("BtnCloseModal") is Button bClose) bClose.Click += (_, _) => { StopPreviewWorkers(); Hide(); };
-            if (T2sToggle != null) T2sToggle.Toggled += (_, _) => { if (!_initializing) SaveConfig(); };
+            if (T2sToggle != null) T2sToggle.Toggled += (_, _) =>
+            {
+                SyncT2sGlassUi();
+                if (!_initializing) SaveConfig();
+            };
+            if (root.FindName("BtnT2sGlassToggle") is Button bT2s)
+            {
+                bT2s.Click += (_, _) =>
+                {
+                    if (T2sToggle != null) T2sToggle.IsOn = !T2sToggle.IsOn;
+                };
+            }
             if (WebDavUrlBox != null) WebDavUrlBox.TextChanged += (_, _) => { if (!_initializing) ScheduleAutoSave(); };
 
             void NotifyLyricStyleChanged()
@@ -1733,8 +1744,13 @@ public sealed partial class SettingsDialog : ContentDialog
         if (root.FindName("PageFeedbackSettings") is UIElement p3) p3.Visibility = Visibility.Collapsed;
         if (root.FindName("PageUpdateSettings") is UIElement p4) p4.Visibility = Visibility.Collapsed;
         if (root.FindName("BtnBackToSettingsMenu") is UIElement back) back.Visibility = Visibility.Collapsed;
-        if (root.FindName("SettingsHeaderTitle") is TextBlock ht) ht.Text = "设置中心 · Spinora Native";
-        if (root.FindName("SettingsHeaderSubtitle") is TextBlock hs) hs.Text = "所有修改实时生效并自动保存";
+        if (root.FindName("BtnCloseModal") is UIElement closeBtn) closeBtn.Visibility = Visibility.Visible;
+        if (root.FindName("SettingsHeaderTitle") is TextBlock ht) ht.Text = "设置中心 · AuraDisc";
+        if (root.FindName("SettingsHeaderSubtitle") is TextBlock hs)
+        {
+            hs.Text = "所有修改实时生效并自动保存";
+            hs.Visibility = Visibility.Visible;
+        }
         (_rootElement as LiquidGlassControl)?.NotifyContentChanged();
     }
 
@@ -1775,20 +1791,26 @@ public sealed partial class SettingsDialog : ContentDialog
         if (root.FindName("PageFeedbackSettings") is UIElement p3) p3.Visibility = key == "feedback" ? Visibility.Visible : Visibility.Collapsed;
         if (root.FindName("PageUpdateSettings") is UIElement p4) p4.Visibility = key == "update" ? Visibility.Visible : Visibility.Collapsed;
         if (root.FindName("BtnBackToSettingsMenu") is UIElement back) back.Visibility = Visibility.Visible;
+        if (root.FindName("BtnCloseModal") is UIElement closeBtn) closeBtn.Visibility = key == "lyrics" ? Visibility.Collapsed : Visibility.Visible;
 
         var (title, subtitle) = key switch
         {
             "liquid_glass" => ("设置中心 / 液态玻璃", "主界面与弹窗"),
             "card_glass" => ("设置中心 / 液态玻璃", "播放控制卡"),
             "island_glass" => ("设置中心 / 液态玻璃", "桌面灵动岛"),
-            "lyrics" => ("设置中心 / 歌词设置", "繁简转换、歌词字体、配色方案、滚动与当前唱句动画"),
+            "lyrics" => ("设置中心 / 歌词设置", ""),
             "island_sync" => ("设置中心 / 云同步 (WebDAV)", "配置 WebDAV 云盘歌单与个性化配置同步地址"),
             "feedback" => ("设置中心 / 问题 Bug 与意见建议", "提交异常问题反馈、优化建议或查看本地日志"),
             "update" => ("设置中心 / 软件更新", "查看当前版本信息并检查软件内更新"),
-            _ => ("设置中心 · Spinora Native", "所有修改实时生效并自动保存"),
+            _ => ("设置中心 · AuraDisc", "所有修改实时生效并自动保存"),
         };
         if (root.FindName("SettingsHeaderTitle") is TextBlock ht) ht.Text = title;
-        if (root.FindName("SettingsHeaderSubtitle") is TextBlock hs) hs.Text = subtitle;
+        if (root.FindName("SettingsHeaderSubtitle") is TextBlock hs)
+        {
+            hs.Text = subtitle;
+            hs.Visibility = string.IsNullOrWhiteSpace(subtitle) ? Visibility.Collapsed : Visibility.Visible;
+        }
+        if (key == "lyrics") SyncT2sGlassUi();
         (_rootElement as LiquidGlassControl)?.NotifyContentChanged();
 
         if (isMaterialPage)
@@ -1817,10 +1839,27 @@ public sealed partial class SettingsDialog : ContentDialog
         return options.Length > 0 ? options[0].Label : tag;
     }
 
+    private void SyncT2sGlassUi()
+    {
+        if (_rootElement is not FrameworkElement root) return;
+        bool on = T2sToggle?.IsOn ?? true;
+        if (root.FindName("TxtT2sGlassState") is TextBlock txt) txt.Text = on ? "已开启" : "已关闭";
+        if (root.FindName("T2sGlassDot") is Microsoft.UI.Xaml.Shapes.Ellipse dot)
+            dot.Fill = new SolidColorBrush(on ? Color.FromArgb(255, 74, 222, 128) : Color.FromArgb(140, 255, 255, 255));
+    }
+
     private void SyncSettingsDropdownLabels()
     {
-        if (_txtDropLyricFont != null) _txtDropLyricFont.Text = ResolveOptionLabel(LyricCjkFontOptions, _lyricFontTag);
-        if (_txtDropLyricFontLatin != null) _txtDropLyricFontLatin.Text = ResolveOptionLabel(LyricLatinFontOptions, _lyricLatinFontTag);
+        if (_txtDropLyricFont != null)
+        {
+            _txtDropLyricFont.Text = ResolveOptionLabel(LyricCjkFontOptions, _lyricFontTag);
+            try { _txtDropLyricFont.FontFamily = new FontFamily(_lyricFontTag); } catch { }
+        }
+        if (_txtDropLyricFontLatin != null)
+        {
+            _txtDropLyricFontLatin.Text = ResolveOptionLabel(LyricLatinFontOptions, _lyricLatinFontTag);
+            try { _txtDropLyricFontLatin.FontFamily = new FontFamily(_lyricLatinFontTag); } catch { }
+        }
         if (_txtDropLyricColor != null) _txtDropLyricColor.Text = ResolveOptionLabel(LyricColorOptions, _lyricColorTag);
         if (_txtDropLyricScrollAnim != null) _txtDropLyricScrollAnim.Text = ResolveOptionLabel(LyricScrollAnimOptions, _lyricScrollAnimTag);
         if (_txtDropLyricActiveAnim != null) _txtDropLyricActiveAnim.Text = ResolveOptionLabel(LyricActiveAnimOptions, _lyricActiveAnimTag);
@@ -1844,6 +1883,7 @@ public sealed partial class SettingsDialog : ContentDialog
         _openSettingsDropdownKey = key;
         _settingsDropdownItemsPanel.Children.Clear();
 
+        bool isFontDropdown = key == "font" || key == "font_latin";
         foreach (var opt in options)
         {
             bool sel = string.Equals(opt.Tag, activeTag, StringComparison.OrdinalIgnoreCase);
@@ -1858,9 +1898,13 @@ public sealed partial class SettingsDialog : ContentDialog
                 BorderBrush = new SolidColorBrush(sel ? Color.FromArgb(180, 255, 255, 255) : Colors.Transparent),
                 Foreground = new SolidColorBrush(sel ? Colors.White : Color.FromArgb(224, 255, 255, 255)),
                 FontWeight = sel ? FontWeights.SemiBold : FontWeights.Normal,
-                FontSize = 12.5,
+                FontSize = isFontDropdown ? 14.0 : 12.5,
                 Content = opt.Label,
             };
+            if (isFontDropdown)
+            {
+                try { rowBtn.FontFamily = new FontFamily(opt.Tag); } catch { }
+            }
             string pickedTag = opt.Tag;
             rowBtn.Click += (_, _) =>
             {
@@ -1916,7 +1960,10 @@ public sealed partial class SettingsDialog : ContentDialog
             if (r.TryGetProperty("island_enabled", out var ie) && (ie.ValueKind == JsonValueKind.True || ie.ValueKind == JsonValueKind.False))
                 _preservedIslandEnabled = ie.GetBoolean();
             if (r.TryGetProperty("convert_t2s", out var t2s) && T2sToggle != null && (t2s.ValueKind == JsonValueKind.True || t2s.ValueKind == JsonValueKind.False))
+            {
                 T2sToggle.IsOn = t2s.GetBoolean();
+                SyncT2sGlassUi();
+            }
             if (r.TryGetProperty("webdav_url", out var u) && WebDavUrlBox != null)
                 WebDavUrlBox.Text = u.GetString() ?? "";
             if (r.TryGetProperty("lyric_font", out var lf) && !string.IsNullOrWhiteSpace(lf.GetString())) _lyricFontTag = lf.GetString()!;

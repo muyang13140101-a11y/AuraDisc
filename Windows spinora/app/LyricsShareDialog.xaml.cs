@@ -42,6 +42,8 @@ public sealed partial class LyricsShareDialog : ContentDialog
     private int _previewBmpH;
     private bool _isRenderingPreview;
     private bool _isExporting;
+    private bool _isUnloaded;
+    private bool _disposeAfterExport;
     private double _animTimeSec;
     private string? _openMenuKey;
 
@@ -185,7 +187,14 @@ public sealed partial class LyricsShareDialog : ContentDialog
 
         Unloaded += (_, _) =>
         {
+            _isUnloaded = true;
             _liveTimer.Stop();
+            if (_isExporting)
+            {
+                // Keep motion session & cover bitmap alive until background export finishes!
+                _disposeAfterExport = true;
+                return;
+            }
             _motionSession?.Dispose();
             _motionSession = null;
             _cachedCoverBmp?.Dispose();
@@ -861,7 +870,13 @@ public sealed partial class LyricsShareDialog : ContentDialog
     private async Task ExportLiveVideoMp4Async()
     {
         if (_isExporting) return;
+        if (!BackgroundExportService.TryBegin("正在准备导出歌词视频..."))
+        {
+            if (!_isUnloaded && ExportStatusText != null) ExportStatusText.Text = "当前已有后台导出任务进行中，请稍候...";
+            return;
+        }
         _isExporting = true;
+        MotionCoverStreamSession? capturedMotion = null;
         try
         {
             var rSpec = RatioSpecs[_ratioIdx];
@@ -875,44 +890,81 @@ public sealed partial class LyricsShareDialog : ContentDialog
                 suggested, "MP4 高清视频", ".mp4", Windows.Storage.Pickers.PickerLocationId.VideosLibrary);
             if (string.IsNullOrWhiteSpace(chosenPath))
             {
-                if (ExportStatusText != null) ExportStatusText.Text = "已取消导出。";
+                BackgroundExportService.CancelBeforeStart();
+                if (!_isUnloaded && ExportStatusText != null) ExportStatusText.Text = "已取消导出。";
                 return;
             }
 
             var device = CanvasDevice.GetSharedDevice();
             using var coverBmp = await LoadWin2dCoverAsync(device);
 
-            MotionCoverStreamSession? activeMotion = opt.CoverMode == ShareCoverSourceMode.MotionStreamPreferred ? _motionSession : null;
+            capturedMotion = opt.CoverMode == ShareCoverSourceMode.MotionStreamPreferred ? _motionSession : null;
             string outPath = await ShareCardStudioEngine.ExportPhaseLockedMp4Async(
                 outW, outH, dur, $"AuraDisc_LyricLive_{safeTitle}",
-                coverBmp, activeMotion,
+                coverBmp, capturedMotion,
                 (dev, ds, t, loopDur, frameImg) =>
                 {
                     ICanvasImage? liveImg = opt.CoverMode == ShareCoverSourceMode.MotionStreamPreferred ? frameImg : null;
                     ShareCardStudioEngine.RenderLyricCard(dev, ds, outW, outH, t, loopDur, coverBmp, liveImg, opt, isPreview: false);
                 },
-                msg => DispatcherQueue?.TryEnqueue(() =>
+                msg =>
                 {
-                    if (ExportStatusText != null) ExportStatusText.Text = msg;
-                }),
+                    BackgroundExportService.ReportProgress(msg);
+                    if (!_isUnloaded)
+                    {
+                        DispatcherQueue?.TryEnqueue(() =>
+                        {
+                            if (!_isUnloaded && ExportStatusText != null) ExportStatusText.Text = msg;
+                        });
+                    }
+                },
                 explicitOutPath: chosenPath);
 
-            if (ExportStatusText != null) ExportStatusText.Text = $"已导出 {dur}s · 60fps 实况 MP4：{outPath}";
+            BackgroundExportService.CompleteSuccess($"已导出 {dur}s 歌词视频 · 点击定位文件", outPath);
+            if (!_isUnloaded)
+            {
+                DispatcherQueue?.TryEnqueue(() =>
+                {
+                    if (!_isUnloaded && ExportStatusText != null) ExportStatusText.Text = $"已导出 {dur}s · 60fps 实况 MP4：{outPath}";
+                });
+            }
         }
         catch (Exception ex)
         {
-            if (ExportStatusText != null) ExportStatusText.Text = $"MP4 导出失败：{ex.Message}";
+            BackgroundExportService.CompleteError($"MP4 导出失败：{ex.Message}");
+            if (!_isUnloaded)
+            {
+                DispatcherQueue?.TryEnqueue(() =>
+                {
+                    if (!_isUnloaded && ExportStatusText != null) ExportStatusText.Text = $"MP4 导出失败：{ex.Message}";
+                });
+            }
         }
         finally
         {
-            _motionSession?.SetExportPaused(false);
             _isExporting = false;
+            if (_disposeAfterExport)
+            {
+                _motionSession?.Dispose();
+                _motionSession = null;
+                _cachedCoverBmp?.Dispose();
+                _cachedCoverBmp = null;
+            }
+            else
+            {
+                _motionSession?.SetExportPaused(false);
+            }
         }
     }
 
     private async Task ExportLivePhotoAsync()
     {
         if (_isExporting) return;
+        if (!BackgroundExportService.TryBegin("正在准备导出歌词实况照片..."))
+        {
+            if (!_isUnloaded && ExportStatusText != null) ExportStatusText.Text = "当前已有后台导出任务进行中，请稍候...";
+            return;
+        }
         _isExporting = true;
         try
         {
@@ -927,7 +979,8 @@ public sealed partial class LyricsShareDialog : ContentDialog
                 suggested, "实况照片 (JPG + MOV)", ".jpg", Windows.Storage.Pickers.PickerLocationId.PicturesLibrary);
             if (string.IsNullOrWhiteSpace(chosenJpgPath))
             {
-                if (ExportStatusText != null) ExportStatusText.Text = "已取消导出。";
+                BackgroundExportService.CancelBeforeStart();
+                if (!_isUnloaded && ExportStatusText != null) ExportStatusText.Text = "已取消导出。";
                 return;
             }
 
@@ -948,27 +1001,52 @@ public sealed partial class LyricsShareDialog : ContentDialog
                     ICanvasImage? liveImg = opt.CoverMode == ShareCoverSourceMode.MotionStreamPreferred ? frameImg : null;
                     ShareCardStudioEngine.RenderLyricCard(dev, ds, outW, outH, t, loopDur, coverBmp, liveImg, opt, isPreview: false);
                 },
-                msg => DispatcherQueue?.TryEnqueue(() =>
+                msg =>
                 {
-                    if (ExportStatusText != null) ExportStatusText.Text = msg;
-                }));
+                    BackgroundExportService.ReportProgress(msg);
+                    if (!_isUnloaded)
+                    {
+                        DispatcherQueue?.TryEnqueue(() =>
+                        {
+                            if (!_isUnloaded && ExportStatusText != null) ExportStatusText.Text = msg;
+                        });
+                    }
+                });
 
-            DispatcherQueue?.TryEnqueue(() =>
+            BackgroundExportService.CompleteSuccess("实况照片已导出 · 点击定位文件", jpgPath);
+            if (!_isUnloaded)
             {
-                if (ExportStatusText != null) ExportStatusText.Text = $"已导出实况照片：{jpgPath} + {System.IO.Path.GetFileName(movPath)}";
-            });
+                DispatcherQueue?.TryEnqueue(() =>
+                {
+                    if (!_isUnloaded && ExportStatusText != null) ExportStatusText.Text = $"已导出实况照片：{jpgPath} + {System.IO.Path.GetFileName(movPath)}";
+                });
+            }
         }
         catch (Exception ex)
         {
-            DispatcherQueue?.TryEnqueue(() =>
+            BackgroundExportService.CompleteError($"实况照片导出失败：{ex.Message}");
+            if (!_isUnloaded)
             {
-                if (ExportStatusText != null) ExportStatusText.Text = $"实况照片导出失败：{ex.Message}";
-            });
+                DispatcherQueue?.TryEnqueue(() =>
+                {
+                    if (!_isUnloaded && ExportStatusText != null) ExportStatusText.Text = $"实况照片导出失败：{ex.Message}";
+                });
+            }
         }
         finally
         {
-            _motionSession?.SetExportPaused(false);
             _isExporting = false;
+            if (_disposeAfterExport)
+            {
+                _motionSession?.Dispose();
+                _motionSession = null;
+                _cachedCoverBmp?.Dispose();
+                _cachedCoverBmp = null;
+            }
+            else
+            {
+                _motionSession?.SetExportPaused(false);
+            }
         }
     }
 
