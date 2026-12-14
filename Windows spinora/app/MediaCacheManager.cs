@@ -120,21 +120,39 @@ public static class MediaCacheManager
                 Directory.CreateDirectory(dir);
 
                 string? ffmpeg = FfmpegMediaEngine.FindFfmpegPath();
-                if (!string.IsNullOrEmpty(ffmpeg))
+                if (!string.IsNullOrEmpty(ffmpeg)
+                    && Uri.TryCreate(streamUrl, UriKind.Absolute, out var parsedStreamUri)
+                    && (string.Equals(parsedStreamUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(parsedStreamUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)))
                 {
-                    // Lossless stream copy (-c copy) works for BOTH HLS .m3u8 and direct .mp4 with near-zero CPU!
-                    string args = $"-y -hide_banner -loglevel error -reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 2 -i \"{streamUrl}\" -an -c:v copy -movflags +faststart \"{tmpMp4}\"";
-                    using var proc = new Process
+                    // Lossless stream copy (-c copy) using ArgumentList (immune to CWE-88 command argument injection!)
+                    var psi = new ProcessStartInfo
                     {
-                        StartInfo = new ProcessStartInfo
-                        {
-                            FileName = ffmpeg,
-                            Arguments = args,
-                            UseShellExecute = false,
-                            CreateNoWindow = true,
-                            RedirectStandardError = true,
-                        }
+                        FileName = ffmpeg,
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        RedirectStandardError = true,
                     };
+                    psi.ArgumentList.Add("-y");
+                    psi.ArgumentList.Add("-hide_banner");
+                    psi.ArgumentList.Add("-loglevel");
+                    psi.ArgumentList.Add("error");
+                    psi.ArgumentList.Add("-reconnect");
+                    psi.ArgumentList.Add("1");
+                    psi.ArgumentList.Add("-reconnect_streamed");
+                    psi.ArgumentList.Add("1");
+                    psi.ArgumentList.Add("-reconnect_delay_max");
+                    psi.ArgumentList.Add("2");
+                    psi.ArgumentList.Add("-i");
+                    psi.ArgumentList.Add(parsedStreamUri.AbsoluteUri);
+                    psi.ArgumentList.Add("-an");
+                    psi.ArgumentList.Add("-c:v");
+                    psi.ArgumentList.Add("copy");
+                    psi.ArgumentList.Add("-movflags");
+                    psi.ArgumentList.Add("+faststart");
+                    psi.ArgumentList.Add(tmpMp4);
+
+                    using var proc = new Process { StartInfo = psi };
                     if (proc.Start())
                     {
                         var errTask = proc.StandardError.ReadToEndAsync();

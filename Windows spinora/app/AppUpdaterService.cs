@@ -84,22 +84,20 @@ public static class AppUpdaterService
     {
         public async Task<byte[]> DownloadBytes(string url, IDictionary<string, string>? headers = null, double timeout = 30)
         {
-            Exception? last = null;
-            foreach (string cand in BuildDownloadCandidates(url))
+            // Security (CWE-494): Always fetch release manifests & integrity metadata directly from official HTTPS origin,
+            // never from unverified third-party proxy mirrors!
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+                !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
             {
-                try
-                {
-                    using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(Math.Max(15, timeout)));
-                    using var req = new HttpRequestMessage(HttpMethod.Get, cand);
-                    if (headers != null)
-                        foreach (var kv in headers) req.Headers.TryAddWithoutValidation(kv.Key, kv.Value);
-                    using var resp = await Http.SendAsync(req, cts.Token).ConfigureAwait(false);
-                    resp.EnsureSuccessStatusCode();
-                    return await resp.Content.ReadAsByteArrayAsync(cts.Token).ConfigureAwait(false);
-                }
-                catch (Exception ex) { last = ex; }
+                throw new InvalidDataException($"安全策略拦截：拒绝非 HTTPS 清单源 ({url})");
             }
-            throw new IOException($"Velopack 镜像下载失败: {last?.Message}", last);
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(Math.Max(15, timeout)));
+            using var req = new HttpRequestMessage(HttpMethod.Get, uri);
+            if (headers != null)
+                foreach (var kv in headers) req.Headers.TryAddWithoutValidation(kv.Key, kv.Value);
+            using var resp = await Http.SendAsync(req, cts.Token).ConfigureAwait(false);
+            resp.EnsureSuccessStatusCode();
+            return await resp.Content.ReadAsByteArrayAsync(cts.Token).ConfigureAwait(false);
         }
 
         public async Task<string> DownloadString(string url, IDictionary<string, string>? headers = null, double timeout = 30)
@@ -491,29 +489,35 @@ public static class AppUpdaterService
 
     private static async Task<string> FetchExpectedSha256Async(string shaSumsUrl, string assetName, CancellationToken ct)
     {
-        foreach (string url in BuildDownloadCandidates(shaSumsUrl))
+        // Security (CWE-494): Fetch SHA256SUMS.txt STRICTLY from official GitHub HTTPS origin,
+        // never from third-party mirrors (prevents a compromised mirror from forging both binary and checksum).
+        if (!Uri.TryCreate(shaSumsUrl, UriKind.Absolute, out var uri) ||
+            !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+            (!uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) &&
+             !uri.Host.EndsWith(".githubusercontent.com", StringComparison.OrdinalIgnoreCase)))
         {
-            try
+            return "";
+        }
+
+        try
+        {
+            using var reqCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            reqCts.CancelAfter(TimeSpan.FromSeconds(12));
+            string text = await Http.GetStringAsync(uri, reqCts.Token);
+            foreach (var rawLine in text.Split('\n', StringSplitOptions.RemoveEmptyEntries))
             {
-                using var reqCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                reqCts.CancelAfter(TimeSpan.FromSeconds(10));
-                string text = await Http.GetStringAsync(url, reqCts.Token);
-                foreach (var rawLine in text.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+                string line = rawLine.Trim().TrimStart('\uFEFF');
+                if (line.Contains(assetName, StringComparison.OrdinalIgnoreCase))
                 {
-                    string line = rawLine.Trim().TrimStart('\uFEFF');
-                    if (line.Contains(assetName, StringComparison.OrdinalIgnoreCase))
+                    var parts = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                    if (parts.Length >= 1 && parts[0].Length == 64)
                     {
-                        var parts = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-                        if (parts.Length >= 1 && parts[0].Length == 64)
-                        {
-                            return parts[0].ToUpperInvariant();
-                        }
+                        return parts[0].ToUpperInvariant();
                     }
                 }
-                break;
             }
-            catch { }
         }
+        catch { }
         return "";
     }
 

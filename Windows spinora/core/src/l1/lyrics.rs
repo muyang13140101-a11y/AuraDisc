@@ -219,11 +219,14 @@ fn parse_lrc_tag_ms(tag: &str) -> Option<i64> {
     let mins: i64 = min_str.trim().parse().ok()?;
     let (sec_str, frac_ms) = if let Some((s, frac)) = sec_part.split_once('.').or_else(|| sec_part.split_once(':')) {
         let frac_trimmed = frac.trim();
-        let ms = match frac_trimmed.len() {
+        let ms = match frac_trimmed.chars().count() {
             0 => 0,
             1 => frac_trimmed.parse::<i64>().ok()? * 100,
             2 => frac_trimmed.parse::<i64>().ok()? * 10,
-            _ => frac_trimmed[..3].parse::<i64>().ok()?,
+            _ => {
+                let first3: String = frac_trimmed.chars().take(3).collect();
+                first3.parse::<i64>().ok()?
+            }
         };
         (s.trim(), ms)
     } else {
@@ -483,7 +486,7 @@ fn try_kugou(
     album_hint: &str,
     duration_ms: i64,
 ) -> Option<(i32, LyricsFetchResult)> {
-    let kg_search = format!("http://mobilecdn.kugou.com/api/v3/search/song?format=json&keyword={enc_q}&page=1&pagesize=6");
+    let kg_search = format!("https://mobilecdn.kugou.com/api/v3/search/song?format=json&keyword={enc_q}&page=1&pagesize=6");
     let resp = client.get(&kg_search).send().ok()?;
     let val = resp.json::<serde_json::Value>().ok()?;
     let infos = val.pointer("/data/info")?.as_array()?;
@@ -504,7 +507,7 @@ fn try_kugou(
         }
 
         let dur_param = if duration_ms > 10_000 { duration_ms.to_string() } else { String::new() };
-        let cand_url = format!("http://krcs.kugou.com/search?ver=1&man=yes&client=mobi&keyword=&duration={dur_param}&hash={hash}");
+        let cand_url = format!("https://krcs.kugou.com/search?ver=1&man=yes&client=mobi&keyword=&duration={dur_param}&hash={hash}");
         let Ok(cresp) = client.get(&cand_url).send() else { continue };
         let Ok(cval) = cresp.json::<serde_json::Value>() else { continue };
         let Some(cand_obj) = cval.pointer("/candidates").and_then(|v| v.as_array()).and_then(|a| a.first()) else { continue };
@@ -513,7 +516,7 @@ fn try_kugou(
         if cid.is_empty() || key.is_empty() {
             continue;
         }
-        let dl_url = format!("http://krcs.kugou.com/download?ver=1&client=mobi&fmt=lrc&charset=utf8&id={cid}&accesskey={key}");
+        let dl_url = format!("https://krcs.kugou.com/download?ver=1&client=mobi&fmt=lrc&charset=utf8&id={cid}&accesskey={key}");
         let Ok(dresp) = client.get(&dl_url).send() else { continue };
         let Ok(dval) = dresp.json::<serde_json::Value>() else { continue };
         let Some(b64) = dval.get("content").and_then(|v| v.as_str()) else { continue };
