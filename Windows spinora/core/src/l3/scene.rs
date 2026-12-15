@@ -1,15 +1,17 @@
 use super::cassette_geometry::{
-    CASS_MM, CASSETTE_HEIGHT_UNITS, CASSETTE_LEFT_REEL, CASSETTE_LEFT_ROLLER, CASSETTE_RIGHT_REEL,
-    CASSETTE_RIGHT_ROLLER, CASSETTE_WIDTH_UNITS, GUIDE_ROLLER_RADIUS_MM, REEL_LEFT_PACK_RADIUS_MM,
-    REEL_RIGHT_PACK_RADIUS_MM, build_complete_cassette,
+    CASS_MM, CASSETTE_CENTER_IDLER, CASSETTE_HEIGHT_UNITS, CASSETTE_LEFT_IDLER,
+    CASSETTE_LEFT_REEL, CASSETTE_LEFT_ROLLER, CASSETTE_RIGHT_IDLER, CASSETTE_RIGHT_REEL,
+    CASSETTE_RIGHT_ROLLER, CASSETTE_WIDTH_UNITS, CENTER_IDLER_RADIUS_MM, GUIDE_ROLLER_RADIUS_MM,
+    REEL_LEFT_PACK_RADIUS_MM, REEL_RIGHT_PACK_RADIUS_MM, SIDE_IDLER_RADIUS_MM,
+    build_complete_cassette,
 };
 use super::cd_ceremony_and_handson::CdStageController;
 use super::cd_geometry::{
     CdMaterialPass, CdNodeGroup, CdSubMesh, CdVertex, build_complete_cd_jewel_case_and_disc,
 };
 use super::cd_textures::{
-    CdInlayMetadata, create_cd_back_inlay_texture, create_contact_shadow_texture,
-    create_laser_engraving_texture, create_radial_rainbow_texture,
+    CdInlayMetadata, create_cd_back_inlay_texture, create_cd_spine_texture,
+    create_contact_shadow_texture, create_laser_engraving_texture, create_radial_rainbow_texture,
 };
 use super::geometry::{MeshData, MeshVertex, build_box, build_ring_disc};
 use super::gramophone_geometry::{
@@ -208,6 +210,8 @@ pub struct L3Scene {
     cd_engraving_view: wgpu::TextureView,
     cd_shadow_tex: wgpu::Texture,
     cd_shadow_view: wgpu::TextureView,
+    cd_spine_tex: wgpu::Texture,
+    cd_spine_view: wgpu::TextureView,
     cd_meshes: Vec<CdGpuMesh>,
     dyn_pipeline: wgpu::RenderPipeline,
     ambient_pipeline: wgpu::RenderPipeline,
@@ -282,6 +286,7 @@ pub struct L3Scene {
     mesh_cass_tape_path: GpuMesh,
     mesh_cass_shell_rear: GpuMesh,
     mesh_cass_shell_front: GpuMesh,
+    mesh_cass_blue_accents: GpuMesh,
     mesh_cass_cover_front: GpuMesh,
     mesh_cass_back_card: GpuMesh,
     mesh_cass_flange: GpuMesh,
@@ -290,6 +295,8 @@ pub struct L3Scene {
     mesh_cass_pack_l: GpuMesh,
     mesh_cass_pack_r: GpuMesh,
     mesh_cass_roller: GpuMesh,
+    mesh_cass_idler_side: GpuMesh,
+    mesh_cass_idler_center: GpuMesh,
 }
 
 impl L3Scene {
@@ -583,6 +590,10 @@ impl L3Scene {
         let (cd_shadow_tex, cd_shadow_view) =
             Self::upload_rgba_texture(&gpu.device, &gpu.queue, &shadow_rgba, 256, 256);
 
+        let spine_rgba = create_cd_spine_texture(1024, 96, &cd_inlay_meta);
+        let (cd_spine_tex, cd_spine_view) =
+            Self::upload_rgba_texture(&gpu.device, &gpu.queue, &spine_rgba, 1024, 96);
+
         let cd_bgl = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("spinora-l3-cd-bgl"),
             entries: &[
@@ -652,6 +663,16 @@ impl L3Scene {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
 
@@ -672,6 +693,7 @@ impl L3Scene {
             &cd_rainbow_view,
             &cd_engraving_view,
             &cd_shadow_view,
+            &cd_spine_view,
         );
 
         let cd_shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -796,6 +818,8 @@ impl L3Scene {
             cd_engraving_view,
             cd_shadow_tex,
             cd_shadow_view,
+            cd_spine_tex,
+            cd_spine_view,
             cd_meshes,
             dyn_pipeline,
             ambient_pipeline,
@@ -869,6 +893,7 @@ impl L3Scene {
             mesh_cass_tape_path: GpuMesh::from_data(&gpu.device, "cass-tape-path", &cass.tape_ribbon_path),
             mesh_cass_shell_rear: GpuMesh::from_data(&gpu.device, "cass-shell-rear", &cass.shell_rear_crystal),
             mesh_cass_shell_front: GpuMesh::from_data(&gpu.device, "cass-shell-front", &cass.shell_front_crystal),
+            mesh_cass_blue_accents: GpuMesh::from_data(&gpu.device, "cass-blue-accents", &cass.blue_accents),
             mesh_cass_cover_front: GpuMesh::from_data(&gpu.device, "cass-cover-front", &cass.cover_square_front),
             mesh_cass_back_card: GpuMesh::from_data(&gpu.device, "cass-back-card", &cass.back_masked_cover),
             mesh_cass_flange: GpuMesh::from_data(&gpu.device, "cass-flange", &cass.reel_metallic_flange),
@@ -877,6 +902,8 @@ impl L3Scene {
             mesh_cass_pack_l: GpuMesh::from_data(&gpu.device, "cass-pack-l", &cass.tape_pack_left),
             mesh_cass_pack_r: GpuMesh::from_data(&gpu.device, "cass-pack-r", &cass.tape_pack_right),
             mesh_cass_roller: GpuMesh::from_data(&gpu.device, "cass-roller", &cass.guide_roller),
+            mesh_cass_idler_side: GpuMesh::from_data(&gpu.device, "cass-idler-side", &cass.idler_gear_side),
+            mesh_cass_idler_center: GpuMesh::from_data(&gpu.device, "cass-idler-center", &cass.idler_gear_center),
         }
     }
 
@@ -999,6 +1026,7 @@ impl L3Scene {
         rainbow_view: &wgpu::TextureView,
         engraving_view: &wgpu::TextureView,
         shadow_view: &wgpu::TextureView,
+        spine_view: &wgpu::TextureView,
     ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("spinora-l3-cd-bg"),
@@ -1018,6 +1046,7 @@ impl L3Scene {
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(rainbow_view) },
                 wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(engraving_view) },
                 wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(shadow_view) },
+                wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(spine_view) },
             ],
         })
     }
@@ -1033,6 +1062,7 @@ impl L3Scene {
             &self.cd_rainbow_view,
             &self.cd_engraving_view,
             &self.cd_shadow_view,
+            &self.cd_spine_view,
         );
     }
 
@@ -1082,6 +1112,10 @@ impl L3Scene {
         let (tex, view) = Self::upload_rgba_texture(&gpu.device, &gpu.queue, &inlay_rgba, 512, 512);
         self.cd_back_inlay_tex = tex;
         self.cd_back_inlay_view = view;
+        let spine_rgba = create_cd_spine_texture(1024, 96, &self.cd_inlay_meta);
+        let (spine_tex, spine_view) = Self::upload_rgba_texture(&gpu.device, &gpu.queue, &spine_rgba, 1024, 96);
+        self.cd_spine_tex = spine_tex;
+        self.cd_spine_view = spine_view;
         self.rebuild_cd_bind_group(&gpu.device);
     }
 
@@ -1589,7 +1623,7 @@ impl L3Scene {
                         [1.0, 0.04, 1.491, 0.80],
                     ),
                     CdMaterialPass::GlossyCoatedBooklet => (
-                        [5.0, if mesh.part_id == crate::l3::cd_geometry::CdPartId::BookletBack { 0.20 } else { 1.0 }, 0.16, 0.02],
+                        [5.0, if mesh.part_id == crate::l3::cd_geometry::CdPartId::BookletBack { 0.0 } else { 1.0 }, 0.16, 0.02],
                         [0.88, 0.08, 1.50, 0.0],
                     ),
                     CdMaterialPass::TitaniumSilverSubstrate => (
@@ -1615,6 +1649,10 @@ impl L3Scene {
                     CdMaterialPass::ContactShadow => (
                         [11.0, 0.72, 1.0, 0.0],
                         [0.0, 1.0, 1.0, 0.0],
+                    ),
+                    CdMaterialPass::SpinePrintedCard => (
+                        [12.0, 1.0, 0.22, 0.04],
+                        [0.72, 0.12, 1.49, 0.0],
                     ),
                 };
 
@@ -1961,72 +1999,84 @@ impl L3Scene {
             }
             CarrierMode::Cassette => {
                 // =========================================================================
-                // Pure Colored-Transparent 1:1 Compact Cassette
-                // - All 5 styles feature colored-transparent crystal windows harmonized with the cover!
-                // - Zero opaque black bridge blocks or clunky UI buttons!
-                // - Symmetrical & scaled dynamically to PlayerCard below!
+                // Dynamic Cover-Colored Opaque Anodized Metallic Compact Cassette
+                // - Opaque brushed anodized metallic shell dynamically tinted from album cover
+                // - Dual front cover panels with circular hollow windows revealing spinning gears
+                // - Blue metallic structural accents (hub bezels, capstan rings, counter grille)
+                // - Expanded full-width rear album cover & meshed internal idler gears
                 // =========================================================================
                 let cc = self.palette.cassette_crystal;
                 let ca = self.palette.cassette_accent;
+                let cp = self.palette.primary;
 
-                let (shell_col, shell_alpha, shell_irid, reel_col, clamp_col) = match self.cassette_style % 5 {
+                let (shell_col, shell_rough, shell_metal, shell_irid, reel_col, clamp_col) = match self.cassette_style % 5 {
                     0 => (
-                        // Style 0 (Default): Pure Cover-Extracted Jewel Crystal!
-                        [cc[0], cc[1], cc[2], 1.0],
-                        0.28,
+                        // Style 0 (Default): Dynamic Cover-Extracted Anodized Satin Alloy!
+                        [
+                            (cc[0] * 0.72 + cp[0] * 0.20 + 0.10).clamp(0.18, 0.94),
+                            (cc[1] * 0.72 + cp[1] * 0.20 + 0.10).clamp(0.18, 0.94),
+                            (cc[2] * 0.72 + cp[2] * 0.20 + 0.12).clamp(0.20, 0.96),
+                            1.0,
+                        ],
+                        0.21,
+                        0.88,
                         0.0,
                         [ca[0], ca[1], ca[2], 1.0],
                         [cc[0], cc[1], cc[2], 1.0],
                     ),
                     1 => (
-                        // Style 1: Warm Sunset-Amber Cover-Harmonized Crystal!
+                        // Style 1: Warm Champagne-Bronze Cover-Harmonized Anodized Metal!
                         [
-                            (cc[0] * 0.45 + 0.52).clamp(0.35, 0.98),
-                            (cc[1] * 0.45 + 0.22).clamp(0.18, 0.72),
-                            (cc[2] * 0.35 + 0.08).clamp(0.08, 0.55),
-                            1.0,
-                        ],
-                        0.29,
-                        0.0,
-                        [0.92, 0.78, 0.52, 1.0],
-                        [0.95, 0.32, 0.16, 1.0],
-                    ),
-                    2 => (
-                        // Style 2: Glacial Optical Clear Crystal Kissed by Cover Hue!
-                        [
-                            cc[0] * 0.38 + 0.54,
-                            cc[1] * 0.38 + 0.58,
-                            cc[2] * 0.38 + 0.61,
+                            (cc[0] * 0.48 + 0.44).clamp(0.32, 0.96),
+                            (cc[1] * 0.46 + 0.28).clamp(0.22, 0.80),
+                            (cc[2] * 0.36 + 0.14).clamp(0.12, 0.62),
                             1.0,
                         ],
                         0.20,
+                        0.90,
                         0.0,
-                        [0.88, 0.91, 0.96, 1.0],
+                        [0.94, 0.80, 0.54, 1.0],
+                        [0.95, 0.34, 0.18, 1.0],
+                    ),
+                    2 => (
+                        // Style 2: Brushed Titanium-Silver Kissed by Cover Hue!
+                        [
+                            (cc[0] * 0.36 + 0.54).clamp(0.45, 0.95),
+                            (cc[1] * 0.36 + 0.56).clamp(0.46, 0.96),
+                            (cc[2] * 0.36 + 0.60).clamp(0.48, 0.98),
+                            1.0,
+                        ],
+                        0.18,
+                        0.92,
+                        0.0,
+                        [0.90, 0.93, 0.97, 1.0],
                         [cc[0], cc[1], cc[2], 1.0],
                     ),
                     3 => (
-                        // Style 3: Deep Smoked Cover-Tinted Obsidian Crystal + 24K Gold Open-Reels!
+                        // Style 3: Deep Gunmetal Anodized Cover-Alloy + 24K Gold Open-Reels!
                         [
-                            (cc[0] * 0.58 + 0.04).clamp(0.08, 0.62),
-                            (cc[1] * 0.58 + 0.04).clamp(0.08, 0.62),
-                            (cc[2] * 0.58 + 0.06).clamp(0.10, 0.66),
+                            (cc[0] * 0.52 + 0.12).clamp(0.14, 0.64),
+                            (cc[1] * 0.52 + 0.12).clamp(0.14, 0.64),
+                            (cc[2] * 0.52 + 0.15).clamp(0.16, 0.68),
                             1.0,
                         ],
-                        0.34,
+                        0.23,
+                        0.86,
                         0.0,
-                        [0.93, 0.76, 0.38, 1.0],
+                        [0.94, 0.78, 0.40, 1.0],
                         [0.92, 0.72, 0.28, 1.0],
                     ),
                     _ => (
-                        // Style 4: Cyber-Aurora Iridescent Cover Crystal!
+                        // Style 4: Iridescent Anodized Cover-Alloy!
                         [
-                            (cc[0] * 0.75 + 0.22).clamp(0.25, 0.98),
-                            (cc[1] * 0.75 + 0.18).clamp(0.20, 0.96),
-                            (cc[2] * 0.75 + 0.25).clamp(0.28, 0.98),
+                            (cc[0] * 0.70 + 0.20).clamp(0.24, 0.96),
+                            (cc[1] * 0.70 + 0.18).clamp(0.22, 0.94),
+                            (cc[2] * 0.70 + 0.24).clamp(0.26, 0.98),
                             1.0,
                         ],
-                        0.25,
-                        0.26,
+                        0.19,
+                        0.90,
+                        0.18,
                         [ca[0], ca[1], ca[2], 1.0],
                         [cc[0], cc[1], cc[2], 1.0],
                     ),
@@ -2038,11 +2088,17 @@ impl L3Scene {
                     (0.62 + cc[2] * 0.22).clamp(0.48, 0.90),
                     1.0,
                 ];
-                // Internal corner fastening pillars match the shell's deep crystal hue (never stark grey!)
                 let fastener_col = [
                     (shell_col[0] * 0.68 + 0.14).clamp(0.16, 0.86),
                     (shell_col[1] * 0.68 + 0.14).clamp(0.16, 0.86),
                     (shell_col[2] * 0.68 + 0.16).clamp(0.18, 0.88),
+                    1.0,
+                ];
+                let blue_accent_col = [0.16, 0.44, 0.94, 1.0];
+                let gear_alloy_col = [
+                    (0.76 + ca[0] * 0.18).clamp(0.65, 0.96),
+                    (0.80 + ca[1] * 0.16).clamp(0.68, 0.96),
+                    (0.84 + ca[2] * 0.14).clamp(0.72, 0.98),
                     1.0,
                 ];
                 let dark_internal = [0.08, 0.085, 0.098, 1.0];
@@ -2063,6 +2119,8 @@ impl L3Scene {
                 let theta_left = linear_mm / REEL_LEFT_PACK_RADIUS_MM;
                 let theta_right = linear_mm / REEL_RIGHT_PACK_RADIUS_MM;
                 let theta_roller = linear_mm / GUIDE_ROLLER_RADIUS_MM;
+                let theta_side_idler = -linear_mm / SIDE_IDLER_RADIUS_MM;
+                let theta_center_idler = -linear_mm / CENTER_IDLER_RADIUS_MM;
                 let tape_uv_scroll = linear_mm / 20.0;
 
                 // 1. All-Internal Skeleton, Harmonized Fastener Pillars, Copper Spring, Felt Pad & Zero-Slip Tape Path
@@ -2074,7 +2132,7 @@ impl L3Scene {
                 draws.push((&self.mesh_cass_felt, make_u(root_rot, pad_felt, [0.88, 0.02, 0.0, 1.0], [0.0, self.time_secs, 0.0, 3.0]), false));
                 draws.push((&self.mesh_cass_tape_path, make_u(root_rot, ferric_tape, [0.20, 0.34, 0.0, 1.0], [0.0, tape_uv_scroll, 0.0, 9.0]), false));
 
-                // 2. Zero-Slip Differential CCW Spools & Smooth-Barrel Corner Guide Rollers
+                // 2. Zero-Slip Differential CCW Spools, Corner Guide Rollers & Meshed Internal Idler Gears
                 let reel_l_m = root_rot
                     * Mat4::from_translation(CASSETTE_LEFT_REEL)
                     * Mat4::from_rotation_z(theta_left);
@@ -2087,6 +2145,15 @@ impl L3Scene {
                 let roller_r_m = root_rot
                     * Mat4::from_translation(CASSETTE_RIGHT_ROLLER)
                     * Mat4::from_rotation_z(theta_roller);
+                let idler_l_m = root_rot
+                    * Mat4::from_translation(CASSETTE_LEFT_IDLER)
+                    * Mat4::from_rotation_z(theta_side_idler);
+                let idler_r_m = root_rot
+                    * Mat4::from_translation(CASSETTE_RIGHT_IDLER)
+                    * Mat4::from_rotation_z(theta_side_idler);
+                let idler_c_m = root_rot
+                    * Mat4::from_translation(CASSETTE_CENTER_IDLER)
+                    * Mat4::from_rotation_z(theta_center_idler);
 
                 draws.push((&self.mesh_cass_pack_l, make_u(reel_l_m, ferric_tape, [0.19, 0.32, 0.0, 1.0], [0.0, tape_uv_scroll, 0.0, 9.0]), false));
                 draws.push((&self.mesh_cass_pack_r, make_u(reel_r_m, ferric_tape, [0.19, 0.32, 0.0, 1.0], [0.0, tape_uv_scroll, 0.0, 9.0]), false));
@@ -2098,14 +2165,18 @@ impl L3Scene {
                 draws.push((&self.mesh_cass_flange, make_u(reel_r_m, reel_col, [0.15, 0.94, 0.0, 1.0], [0.0, self.time_secs, 0.0, 8.0]), false));
                 draws.push((&self.mesh_cass_roller, make_u(roller_l_m, hub_ivory, [0.25, 0.05, 0.0, 1.0], [0.0, self.time_secs, 0.0, 0.0]), false));
                 draws.push((&self.mesh_cass_roller, make_u(roller_r_m, hub_ivory, [0.25, 0.05, 0.0, 1.0], [0.0, self.time_secs, 0.0, 0.0]), false));
+                draws.push((&self.mesh_cass_idler_side, make_u(idler_l_m, gear_alloy_col, [0.16, 0.92, 0.0, 1.0], [0.0, self.time_secs, 0.0, 7.0]), false));
+                draws.push((&self.mesh_cass_idler_side, make_u(idler_r_m, gear_alloy_col, [0.16, 0.92, 0.0, 1.0], [0.0, self.time_secs, 0.0, 7.0]), false));
+                draws.push((&self.mesh_cass_idler_center, make_u(idler_c_m, gear_alloy_col, [0.16, 0.92, 0.0, 1.0], [0.0, self.time_secs, 0.0, 7.0]), false));
 
-                // 3. Side-B Ultra-HD SDF-Masked Center-Cropped Cover (`Mode 12` direct `artwork_tex`!) & Side-A 1:1 Square Cover
+                // 3. Opaque Dynamic Cover-Colored Anodized Metallic Rear & Front Shell Halves + Blue Structural Accents
+                draws.push((&self.mesh_cass_shell_rear, make_u(root_rot, shell_col, [shell_rough, shell_metal, shell_irid, 1.0], [0.0, self.time_secs, 0.0, 7.0]), false));
+                draws.push((&self.mesh_cass_shell_front, make_u(front_m, shell_col, [shell_rough, shell_metal, shell_irid, 1.0], [0.0, self.time_secs, 0.0, 7.0]), false));
+                draws.push((&self.mesh_cass_blue_accents, make_u(front_m, blue_accent_col, [0.20, 0.82, 0.0, 1.0], [0.0, self.time_secs, 0.0, 7.0]), false));
+
+                // 4. Side-B Expanded Ultra-HD SDF-Masked Back Cover (`Mode 12`) & Side-A Twin Front Cover Panels with Hollow Gear Windows
                 draws.push((&self.mesh_cass_back_card, make_u(root_rot, [1.0, 1.0, 1.0, 1.0], [0.16, 0.04, 0.0, 1.0], [1.0, self.time_secs, 0.0, 12.0]), false));
                 draws.push((&self.mesh_cass_cover_front, make_u(front_cov_m, [1.0, 1.0, 1.0, 1.0], [0.18, 0.04, 0.0, 1.0], [1.0, self.time_secs, 0.0, 0.0]), false));
-
-                // 4. Flush Colored-Transparent Crystal Rear & Front Shell Halves
-                draws.push((&self.mesh_cass_shell_rear, make_u(root_rot, shell_col, [0.07, 0.14, shell_irid, shell_alpha], [0.0, self.time_secs, 0.0, 10.0]), true));
-                draws.push((&self.mesh_cass_shell_front, make_u(front_m, shell_col, [0.07, 0.14, shell_irid, shell_alpha], [0.0, self.time_secs, 0.0, 10.0]), true));
             }
             CarrierMode::DynamicCover => {}
         }

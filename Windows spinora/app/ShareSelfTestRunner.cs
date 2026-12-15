@@ -231,43 +231,146 @@ internal static class ShareSelfTestRunner
                     }
                 }
 
-                // 6. Real Universal Live Photo Export Test (Android Motion Photo JPG + Apple MOV)
-                string lpJpgTarget = Path.Combine(Path.GetTempPath(), "auradisc_lp_selftest.jpg");
-                string lpMovExpected = Path.Combine(Path.GetTempPath(), "auradisc_lp_selftest.mov");
-                if (File.Exists(lpJpgTarget)) File.Delete(lpJpgTarget);
-                if (File.Exists(lpMovExpected)) File.Delete(lpMovExpected);
+                // 6. Real End-to-End Black-Box Live Photo Export Tests (iOS MOV + Android Motion Photo JPG at 1080x1440)
+                //    + FFmpeg Dynamic Cover Decode Verification + Post-Export Shared Device Regression Check!
+                var lpOpt = new LyricCardRenderOptions
+                {
+                    Title = "SelfTest Track",
+                    Artist = "AuraDisc QA",
+                    Album = "LivePhoto BlackBox",
+                    LyricLines = new List<string> { "在星芒流动的夜里", "把此刻封存进实况照片" },
+                    ThemeIndex = 6, // 日版唱片碟 (Default)
+                    FxIndex = 1,    // 流星雨 (Default)
+                    FxParams = new OpticalFxParams { Density = 1, Speed = 1.0f, Size = 1.0f, Opacity = 0.9f, AvoidCover = true },
+                    SurfaceFinish = ShareSurfaceFinish.LinenBookcloth,
+                    CoverMode = ShareCoverSourceMode.MotionStreamPreferred,
+                    Palette = ColorExtractor.DefaultPalette,
+                    CuratedSwatches = new[] { Colors.SlateBlue, Colors.Gold, Colors.DarkSlateGray, Colors.Ivory, Colors.Black }
+                };
 
-                var (lpJpg, lpMov) = await ShareCardStudioEngine.ExportLivePhotoPairAsync(
-                    540, 720, 540, 720, 0.5, 6, "lp_selftest", lpJpgTarget, coverBmp, null,
+                // 6a. Simulate live preview render on Shared Device FIRST (populates shared PBR + FX caches)
+                using (var prevRt = new CanvasRenderTarget(device, 540, 720, 96f))
+                using (var ds = prevRt.CreateDrawingSession())
+                {
+                    ShareCardStudioEngine.RenderLyricCard(device, ds, 540, 720, 0.25, 6.0, coverBmp, coverBmp, lpOpt, isPreview: true);
+                }
+
+                // 6b. Test FFmpeg real dynamic cover video decode (synthetic animated moving gradient MP4 -> BGRA ring)
+                string synthMotionMp4 = Path.Combine(Path.GetTempPath(), "auradisc_synth_motion.mp4");
+                string? ffmpegExe = FfmpegMediaEngine.FindFfmpegPath();
+                if (!string.IsNullOrEmpty(ffmpegExe))
+                {
+                    var synthPsi = new ProcessStartInfo
+                    {
+                        FileName = ffmpegExe,
+                        Arguments = $"-y -hide_banner -loglevel error -f lavfi -i \"testsrc2=size=360x360:rate=24:duration=2\" -c:v libx264 -pix_fmt yuv420p \"{synthMotionMp4}\"",
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                    };
+                    using var sp = Process.Start(synthPsi);
+                    if (sp != null) await sp.WaitForExitAsync();
+                    if (File.Exists(synthMotionMp4))
+                    {
+                        var (ring, rw, rh) = await FfmpegMediaEngine.DecodeVideoFramesToBgraRingAsync(synthMotionMp4, 360, 24, 48);
+                        bool framesAnimate = ring.Count >= 20 && !ring[0].SequenceEqual(ring[ring.Count / 2]);
+                        sb.AppendLine($"FFmpeg Dynamic Cover Decode: frames={ring.Count}, {rw}x{rh}, animated={framesAnimate}");
+                        if (!framesAnimate)
+                        {
+                            failures++;
+                            sb.AppendLine("FAIL FFmpeg Dynamic Cover Decode produced insufficient or static frames");
+                        }
+                        try { File.Delete(synthMotionMp4); } catch { }
+                    }
+                }
+
+                // 6c. Export iOS Live Photo (.MOV) at full 1080x1440 via ExportLivePhotoByFormatAsync
+                string iosMovTarget = Path.Combine(Path.GetTempPath(), "auradisc_lp_ios_selftest.mov");
+                if (File.Exists(iosMovTarget)) File.Delete(iosMovTarget);
+                string iosMovOut = await ShareCardStudioEngine.ExportLivePhotoByFormatAsync(
+                    ShareCardStudioEngine.LivePhotoExportFormat.IosMov,
+                    1080, 1440, 1080, 1440, 0.5, 6, "lp_ios_selftest", iosMovTarget, coverBmp, null,
                     (dev, ds, t, dur, frameImg) =>
                     {
-                        ShareCardStudioEngine.RenderLyricCard(dev, ds, 540, 720, t, dur, coverBmp, frameImg, opt, isPreview: false);
+                        ShareCardStudioEngine.RenderLyricCard(dev, ds, 1080, 1440, t, dur, frameImg as CanvasBitmap, frameImg, lpOpt, isPreview: false);
                     },
                     (dev, ds, t, dur, frameImg) =>
                     {
-                        ShareCardStudioEngine.RenderLyricCard(dev, ds, 540, 720, t, dur, coverBmp, frameImg, opt, isPreview: false);
+                        ShareCardStudioEngine.RenderLyricCard(dev, ds, 1080, 1440, t, dur, frameImg as CanvasBitmap, frameImg, lpOpt, isPreview: false);
                     });
 
-                var jpgFi = new FileInfo(lpJpg);
-                var movFi = new FileInfo(lpMov);
-                if (!jpgFi.Exists || jpgFi.Length < 20_000 || !movFi.Exists || movFi.Length < 10_000)
+                var iosFi = new FileInfo(iosMovOut);
+                if (!iosFi.Exists || iosFi.Length < 20_000)
                 {
                     failures++;
-                    sb.AppendLine($"FAIL LivePhoto Export: jpg={jpgFi.Exists}/{jpgFi.Length}, mov={movFi.Exists}/{movFi.Length}");
+                    sb.AppendLine($"FAIL iOS LivePhoto MOV: exists={iosFi.Exists}, size={(iosFi.Exists ? iosFi.Length : 0)}");
                 }
                 else
                 {
-                    string jpgText = Encoding.ASCII.GetString(File.ReadAllBytes(lpJpg), 0, (int)Math.Min(4096, jpgFi.Length));
-                    bool hasAndroidXmp = jpgText.Contains("MotionPhoto");
-                    sb.AppendLine($"LivePhoto Export OK: JPG={jpgFi.Length} bytes (AndroidXMP={hasAndroidXmp}), MOV={movFi.Length} bytes");
-                    if (!hasAndroidXmp)
+                    byte[] movHeadTail = File.ReadAllBytes(iosMovOut);
+                    string movAscii = Encoding.ASCII.GetString(movHeadTail);
+                    bool hasAppleTag = movAscii.Contains("com.apple.quicktime.content.identifier", StringComparison.Ordinal);
+                    sb.AppendLine($"iOS LivePhoto MOV OK: {iosFi.Length} bytes, AppleContentIdTag={hasAppleTag}");
+                    if (!hasAppleTag)
                     {
                         failures++;
-                        sb.AppendLine("FAIL LivePhoto JPG missing Android MotionPhoto XMP");
+                        sb.AppendLine("FAIL iOS LivePhoto MOV missing com.apple.quicktime.content.identifier metadata");
                     }
                 }
-                try { if (File.Exists(lpJpgTarget)) File.Delete(lpJpgTarget); } catch { }
-                try { if (File.Exists(lpMovExpected)) File.Delete(lpMovExpected); } catch { }
+                try { if (File.Exists(iosMovOut)) File.Delete(iosMovOut); } catch { }
+
+                // 6d. Export Android Live Photo (Motion Photo .JPG) at full 1080x1440 via ExportLivePhotoByFormatAsync
+                string androidJpgTarget = Path.Combine(Path.GetTempPath(), "auradisc_lp_android_selftest.jpg");
+                if (File.Exists(androidJpgTarget)) File.Delete(androidJpgTarget);
+                string androidJpgOut = await ShareCardStudioEngine.ExportLivePhotoByFormatAsync(
+                    ShareCardStudioEngine.LivePhotoExportFormat.AndroidJpg,
+                    1080, 1440, 1080, 1440, 0.5, 6, "lp_android_selftest", androidJpgTarget, coverBmp, null,
+                    (dev, ds, t, dur, frameImg) =>
+                    {
+                        ShareCardStudioEngine.RenderLyricCard(dev, ds, 1080, 1440, t, dur, frameImg as CanvasBitmap, frameImg, lpOpt, isPreview: false);
+                    },
+                    (dev, ds, t, dur, frameImg) =>
+                    {
+                        ShareCardStudioEngine.RenderLyricCard(dev, ds, 1080, 1440, t, dur, frameImg as CanvasBitmap, frameImg, lpOpt, isPreview: false);
+                    });
+
+                var andFi = new FileInfo(androidJpgOut);
+                if (!andFi.Exists || andFi.Length < 40_000)
+                {
+                    failures++;
+                    sb.AppendLine($"FAIL Android LivePhoto JPG: exists={andFi.Exists}, size={(andFi.Exists ? andFi.Length : 0)}");
+                }
+                else
+                {
+                    byte[] jpgAll = File.ReadAllBytes(androidJpgOut);
+                    string jpgHeader = Encoding.ASCII.GetString(jpgAll, 0, Math.Min(4096, jpgAll.Length));
+                    bool hasAndroidXmp = jpgHeader.Contains("MotionPhoto", StringComparison.Ordinal);
+                    bool hasEmbeddedMp4 = Encoding.ASCII.GetString(jpgAll).Contains("ftyp", StringComparison.Ordinal);
+                    sb.AppendLine($"Android LivePhoto JPG OK: {andFi.Length} bytes, AndroidXMP={hasAndroidXmp}, EmbeddedMP4={hasEmbeddedMp4}");
+                    if (!hasAndroidXmp || !hasEmbeddedMp4)
+                    {
+                        failures++;
+                        sb.AppendLine($"FAIL Android LivePhoto JPG metadata invalid: XMP={hasAndroidXmp}, MP4={hasEmbeddedMp4}");
+                    }
+                }
+                try { if (File.Exists(androidJpgOut)) File.Delete(androidJpgOut); } catch { }
+
+                // 6e. Post-export regression check: render preview on Shared Device AFTER background exports finish!
+                using (var postRt = new CanvasRenderTarget(device, 540, 720, 96f))
+                {
+                    using (var ds = postRt.CreateDrawingSession())
+                    {
+                        ShareCardStudioEngine.RenderLyricCard(device, ds, 540, 720, 0.75, 6.0, coverBmp, coverBmp, lpOpt, isPreview: true);
+                    }
+                    if (!HasNonUniformPixels(postRt.GetPixelBytes()))
+                    {
+                        failures++;
+                        sb.AppendLine("FAIL Post-export Shared Device preview rendered blank!");
+                    }
+                    else
+                    {
+                        sb.AppendLine("Post-export Shared Device preview OK (zero cross-device corruption)");
+                    }
+                }
             }
             catch (Exception ex)
             {

@@ -327,6 +327,303 @@ pub fn create_cd_back_inlay_texture(
     canvas
 }
 
+/// Dynamic cover-colored CD Jewel Case Left Spine texture (horizontal `width x height`, mapped top-to-bottom on `-X` spine).
+/// Displays the dynamic album color gradient, end accent caps, and full Unicode/CJK-capable Album Name + Artist!
+pub fn create_cd_spine_texture(width: usize, height: usize, meta: &CdInlayMetadata) -> Vec<u8> {
+    let mut canvas = vec![0u8; width * height * 4];
+    let [vr, vg, vb] = meta.vibrant_rgb;
+    let [mr, mg, mb] = meta.dark_muted_rgb;
+
+    // Rich cover-derived spine color (deep saturated blend of vibrant + dark_muted)
+    let base_l = [
+        (vr as f32 * 0.56 + mr as f32 * 0.44).clamp(24.0, 232.0),
+        (vg as f32 * 0.56 + mg as f32 * 0.44).clamp(24.0, 232.0),
+        (vb as f32 * 0.56 + mb as f32 * 0.44).clamp(28.0, 236.0),
+    ];
+    let base_r = [
+        (mr as f32 * 0.68 + vr as f32 * 0.32).clamp(18.0, 212.0),
+        (mg as f32 * 0.68 + vg as f32 * 0.32).clamp(18.0, 212.0),
+        (mb as f32 * 0.68 + vb as f32 * 0.32).clamp(22.0, 218.0),
+    ];
+
+    for y in 0..height {
+        let ny = y as f32 / height.max(1) as f32;
+        // Subtle cylindrical bevel shading across spine thickness
+        let bevel = 0.88 + 0.14 * (1.0 - (ny * 2.0 - 1.0).powi(2));
+        for x in 0..width {
+            let nx = x as f32 / width.max(1) as f32;
+            let r = (base_l[0] * (1.0 - nx) + base_r[0] * nx) * bevel;
+            let g = (base_l[1] * (1.0 - nx) + base_r[1] * nx) * bevel;
+            let b = (base_l[2] * (1.0 - nx) + base_r[2] * nx) * bevel;
+            let idx = (y * width + x) * 4;
+            canvas[idx] = r.clamp(0.0, 255.0) as u8;
+            canvas[idx + 1] = g.clamp(0.0, 255.0) as u8;
+            canvas[idx + 2] = b.clamp(0.0, 255.0) as u8;
+            canvas[idx + 3] = 255;
+        }
+    }
+
+    // Compute luminance for contrast-safe typography
+    let avg_luma = (0.299 * (base_l[0] + base_r[0]) * 0.5
+        + 0.587 * (base_l[1] + base_r[1]) * 0.5
+        + 0.114 * (base_l[2] + base_r[2]) * 0.5)
+        / 255.0;
+    let is_light_bg = avg_luma > 0.56;
+    let ink_rgb: [u8; 3] = if is_light_bg { [20, 22, 28] } else { [248, 250, 255] };
+    let accent_bar: [u8; 4] = if is_light_bg {
+        [
+            (vr as f32 * 0.55).clamp(18.0, 140.0) as u8,
+            (vg as f32 * 0.55).clamp(18.0, 140.0) as u8,
+            (vb as f32 * 0.55).clamp(22.0, 150.0) as u8,
+            230,
+        ]
+    } else {
+        [
+            (vr as f32 * 0.65 + 90.0).clamp(130.0, 255.0) as u8,
+            (vg as f32 * 0.65 + 90.0).clamp(130.0, 255.0) as u8,
+            (vb as f32 * 0.65 + 90.0).clamp(130.0, 255.0) as u8,
+            235,
+        ]
+    };
+
+    // Accent end-caps & sleek edge hairline stripes
+    let cap_w = (width / 32).max(12);
+    fill_rect_alpha_wh(&mut canvas, width, height, 0, 0, cap_w, height, accent_bar);
+    fill_rect_alpha_wh(&mut canvas, width, height, width - cap_w, 0, cap_w, height, accent_bar);
+    let edge_line = [ink_rgb[0], ink_rgb[1], ink_rgb[2], 70];
+    fill_rect_alpha_wh(&mut canvas, width, height, cap_w + 10, 4, width.saturating_sub(cap_w * 2 + 20), 2, edge_line);
+    fill_rect_alpha_wh(
+        &mut canvas,
+        width,
+        height,
+        cap_w + 10,
+        height.saturating_sub(6),
+        width.saturating_sub(cap_w * 2 + 20),
+        2,
+        edge_line,
+    );
+
+    // Compose spine label: prefer Album Name (with Artist if concise), fallback to Title
+    let album_clean = meta.album.trim();
+    let artist_clean = meta.artist.trim();
+    let title_clean = meta.title.trim();
+    let main_name = if !album_clean.is_empty() {
+        album_clean
+    } else if !title_clean.is_empty() {
+        title_clean
+    } else {
+        "SPINORA EDITION"
+    };
+    let spine_label = if !artist_clean.is_empty() && !main_name.eq_ignore_ascii_case(artist_clean) {
+        format!("{}   ·   {}", main_name, artist_clean)
+    } else {
+        main_name.to_string()
+    };
+
+    if !draw_gdi_spine_text(&mut canvas, width, height, &spine_label, ink_rgb) {
+        // Pure-Rust ASCII bitmap fallback
+        let ascii = ascii_fallback(&spine_label, "SPINORA EDITION").to_uppercase();
+        let scale = (height / 18).max(2);
+        let char_adv = 6 * scale;
+        let text_w = ascii.chars().count() * char_adv;
+        let sx = width.saturating_sub(text_w) / 2;
+        let sy = height.saturating_sub(7 * scale) / 2;
+        draw_bitmap_text_wh(
+            &mut canvas,
+            width,
+            height,
+            sx,
+            sy,
+            &ascii,
+            scale,
+            [ink_rgb[0], ink_rgb[1], ink_rgb[2], 245],
+        );
+    }
+
+    canvas
+}
+
+fn fill_rect_alpha_wh(
+    buf: &mut [u8],
+    width: usize,
+    height: usize,
+    x0: usize,
+    y0: usize,
+    w: usize,
+    h: usize,
+    c: [u8; 4],
+) {
+    let a = c[3] as f32 / 255.0;
+    for y in y0..(y0 + h).min(height) {
+        for x in x0..(x0 + w).min(width) {
+            let idx = (y * width + x) * 4;
+            buf[idx] = (buf[idx] as f32 * (1.0 - a) + c[0] as f32 * a) as u8;
+            buf[idx + 1] = (buf[idx + 1] as f32 * (1.0 - a) + c[1] as f32 * a) as u8;
+            buf[idx + 2] = (buf[idx + 2] as f32 * (1.0 - a) + c[2] as f32 * a) as u8;
+            buf[idx + 3] = 255;
+        }
+    }
+}
+
+fn draw_bitmap_text_wh(
+    buf: &mut [u8],
+    width: usize,
+    height: usize,
+    x: usize,
+    y: usize,
+    text: &str,
+    scale: usize,
+    color: [u8; 4],
+) {
+    let mut cur_x = x;
+    let advance = 6 * scale;
+    for ch in text.chars() {
+        if cur_x + 5 * scale >= width {
+            break;
+        }
+        let rows = glyph_5x7(ch);
+        for (ry, row_bits) in rows.iter().enumerate() {
+            for rx in 0..5usize {
+                if (row_bits >> (4 - rx)) & 1 == 1 {
+                    fill_rect_alpha_wh(buf, width, height, cur_x + rx * scale, y + ry * scale, scale, scale, color);
+                }
+            }
+        }
+        cur_x += advance;
+    }
+}
+
+/// Renders crisp antialiased Unicode/CJK + Latin text centered onto the RGBA canvas using Win32 GDI.
+fn draw_gdi_spine_text(
+    canvas: &mut [u8],
+    width: usize,
+    height: usize,
+    text: &str,
+    ink_rgb: [u8; 3],
+) -> bool {
+    use windows::Win32::Foundation::SIZE;
+    use windows::Win32::Graphics::Gdi::{
+        ANTIALIASED_QUALITY, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CLIP_DEFAULT_PRECIS,
+        CreateCompatibleDC, CreateDIBSection, CreateFontW, DEFAULT_CHARSET, DIB_RGB_COLORS,
+        DeleteDC, DeleteObject, FF_SWISS, FW_BOLD, GetTextExtentPoint32W, OUT_TT_PRECIS,
+        SelectObject, SetBkMode, SetTextColor, TRANSPARENT, TextOutW,
+    };
+
+    let wide: Vec<u16> = text.encode_utf16().collect();
+    if wide.is_empty() {
+        return false;
+    }
+
+    unsafe {
+        let hdc = CreateCompatibleDC(None);
+        if hdc.is_invalid() {
+            return false;
+        }
+
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width as i32,
+                biHeight: -(height as i32), // top-down DIB
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
+        let Ok(hbmp) = CreateDIBSection(hdc, &bmi, DIB_RGB_COLORS, &mut bits, None, 0) else {
+            let _ = DeleteDC(hdc);
+            return false;
+        };
+        if bits.is_null() {
+            let _ = DeleteObject(hbmp);
+            let _ = DeleteDC(hdc);
+            return false;
+        }
+
+        let old_bmp = SelectObject(hdc, hbmp);
+        let px_count = width * height;
+        let dib_slice = std::slice::from_raw_parts_mut(bits as *mut u8, px_count * 4);
+        dib_slice.fill(0);
+
+        let face_w: Vec<u16> = "Microsoft YaHei UI\0".encode_utf16().collect();
+        let max_text_w = ((width as f32) * 0.82) as i32;
+        let mut font_h = ((height as f32) * 0.56).round() as i32;
+        let mut chosen_font = windows::Win32::Graphics::Gdi::HFONT::default();
+        let mut text_sz = SIZE::default();
+
+        for _ in 0..6 {
+            let hfont = CreateFontW(
+                -font_h,
+                0,
+                0,
+                0,
+                FW_BOLD.0 as i32,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET.0 as u32,
+                OUT_TT_PRECIS.0 as u32,
+                CLIP_DEFAULT_PRECIS.0 as u32,
+                ANTIALIASED_QUALITY.0 as u32,
+                FF_SWISS.0 as u32,
+                windows::core::PCWSTR(face_w.as_ptr()),
+            );
+            if hfont.is_invalid() {
+                break;
+            }
+            let old_f = SelectObject(hdc, hfont);
+            let mut sz = SIZE::default();
+            let _ = GetTextExtentPoint32W(hdc, &wide, &mut sz);
+            SelectObject(hdc, old_f);
+            if !chosen_font.is_invalid() {
+                let _ = DeleteObject(chosen_font);
+            }
+            chosen_font = hfont;
+            text_sz = sz;
+            if sz.cx <= max_text_w || font_h <= 16 {
+                break;
+            }
+            font_h = ((font_h as f32) * (max_text_w as f32 / sz.cx.max(1) as f32) * 0.94)
+                .floor()
+                .max(16.0) as i32;
+        }
+
+        let mut ok = false;
+        if !chosen_font.is_invalid() {
+            let old_f = SelectObject(hdc, chosen_font);
+            SetBkMode(hdc, TRANSPARENT);
+            // Render white mask onto black DIB so we get clean antialiased coverage alpha!
+            SetTextColor(hdc, windows::Win32::Foundation::COLORREF(0x00FFFFFF));
+            let tx = ((width as i32 - text_sz.cx) / 2).max(16);
+            let ty = ((height as i32 - text_sz.cy) / 2).max(2);
+            if TextOutW(hdc, tx, ty, &wide).as_bool() {
+                for i in 0..px_count {
+                    let cov = dib_slice[i * 4 + 1] as f32 / 255.0; // green channel = antialiased mask
+                    if cov > 0.01 {
+                        let a = (cov * 0.96).min(1.0);
+                        let c_idx = i * 4;
+                        canvas[c_idx] = (canvas[c_idx] as f32 * (1.0 - a) + ink_rgb[0] as f32 * a) as u8;
+                        canvas[c_idx + 1] = (canvas[c_idx + 1] as f32 * (1.0 - a) + ink_rgb[1] as f32 * a) as u8;
+                        canvas[c_idx + 2] = (canvas[c_idx + 2] as f32 * (1.0 - a) + ink_rgb[2] as f32 * a) as u8;
+                    }
+                }
+                ok = true;
+            }
+            SelectObject(hdc, old_f);
+            let _ = DeleteObject(chosen_font);
+        }
+
+        SelectObject(hdc, old_bmp);
+        let _ = DeleteObject(hbmp);
+        let _ = DeleteDC(hdc);
+        ok
+    }
+}
+
 /// 1:1 port of `createLaserEngravingTexture(text)` (`src/cdModel.js` lines 178-218)
 /// Renders radial engraved characters along r = 430/1024 with ice-blue glow (`#80bfff`)
 pub fn create_laser_engraving_texture(size: usize, custom_text: &str) -> Vec<u8> {

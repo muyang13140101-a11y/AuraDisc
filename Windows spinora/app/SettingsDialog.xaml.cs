@@ -77,7 +77,7 @@ public sealed partial class SettingsDialog : ContentDialog
             s => s.Shadow * 100.0, (s, v) => s.Shadow = v / 100.0, true),
     };
 
-    private static readonly (string Tag, string Label)[] LyricCjkFontOptions =
+    private static readonly (string Tag, string Label)[] CuratedCjkFonts =
     {
         ("Microsoft YaHei UI", "微软雅黑"),
         ("DengXian", "等线"),
@@ -91,9 +91,16 @@ public sealed partial class SettingsDialog : ContentDialog
         ("STZhongsong", "华文中宋"),
         ("STFangsong", "华文仿宋"),
         ("STKaiti", "华文楷体"),
+        ("STSong", "华文宋体"),
+        ("STXihei", "华文细黑"),
+        ("STXinwei", "华文新魏"),
+        ("STXingkai", "华文行楷"),
+        ("STLiti", "华文隶书"),
+        ("FZShuTi", "方正舒体"),
+        ("FZYaoti", "方正姚体"),
     };
 
-    private static readonly (string Tag, string Label)[] LyricLatinFontOptions =
+    private static readonly (string Tag, string Label)[] CuratedLatinFonts =
     {
         ("Segoe UI Variable Display", "Segoe UI Variable"),
         ("Georgia", "Georgia"),
@@ -107,7 +114,78 @@ public sealed partial class SettingsDialog : ContentDialog
         ("Times New Roman", "Times New Roman"),
         ("Consolas", "Consolas"),
         ("Cascadia Mono", "Cascadia Mono"),
+        ("Arial", "Arial"),
+        ("Century Gothic", "Century Gothic"),
+        ("Franklin Gothic Medium", "Franklin Gothic"),
+        ("Impact", "Impact"),
     };
+
+    private static readonly Lazy<(string Tag, string Label)[]> LazyCjkFontOptions = new(() => BuildInstalledFontOptions(isCjk: true));
+    private static readonly Lazy<(string Tag, string Label)[]> LazyLatinFontOptions = new(() => BuildInstalledFontOptions(isCjk: false));
+    private static (string Tag, string Label)[] LyricCjkFontOptions => LazyCjkFontOptions.Value;
+    private static (string Tag, string Label)[] LyricLatinFontOptions => LazyLatinFontOptions.Value;
+
+    private static (string Tag, string Label)[] BuildInstalledFontOptions(bool isCjk)
+    {
+        var list = new List<(string Tag, string Label)>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        string[] installedEn = Array.Empty<string>();
+        string[] installedZh = Array.Empty<string>();
+        try
+        {
+            installedEn = Microsoft.Graphics.Canvas.Text.CanvasTextFormat.GetSystemFontFamilies(new[] { "en-US" });
+            installedZh = Microsoft.Graphics.Canvas.Text.CanvasTextFormat.GetSystemFontFamilies(new[] { "zh-CN" });
+        }
+        catch { }
+
+        var installedSet = new HashSet<string>(installedEn, StringComparer.OrdinalIgnoreCase);
+        foreach (string z in installedZh) installedSet.Add(z);
+
+        // 1. Add curated top fonts that exist on this Windows PC (or fallback if enumeration empty)
+        var curated = isCjk ? CuratedCjkFonts : CuratedLatinFonts;
+        foreach (var item in curated)
+        {
+            if (installedSet.Count == 0 || installedSet.Contains(item.Tag) || installedSet.Contains(item.Label))
+            {
+                if (seen.Add(item.Tag)) list.Add(item);
+            }
+        }
+
+        // 2. Dynamically append ALL other fonts installed on the user's Windows OS!
+        string[] sourcePool = isCjk ? installedZh : installedEn;
+        foreach (string raw in sourcePool)
+        {
+            string name = raw.Trim();
+            if (string.IsNullOrEmpty(name) || name.StartsWith("@")) continue;
+            // Skip symbol/icon fonts
+            string up = name.ToUpperInvariant();
+            if (up.Contains("EMOJI") || up.Contains("SYMBOL") || up.Contains("ICON") || up.Contains("WINGDING") || up.Contains("WEBDING") || up.Contains("MARLETT") || up.Contains("HOLOLENS"))
+                continue;
+
+            bool hasCjk = name.Any(c => c >= 0x4E00 && c <= 0x9FFF);
+            bool looksCjkAlias = up.Contains("PINGFANG") || up.Contains("SOURCE HAN") || up.Contains("NOTO SANS SC")
+                || up.Contains("NOTO SERIF SC") || up.Contains("MISANS") || up.Contains("HARMONYOS")
+                || up.Contains("ALIBABA") || up.Contains("LXGW") || up.Contains("WENKAI") || up.Contains("SC")
+                || up.Contains("HEITI") || up.Contains("SONG") || up.Contains("KAI");
+
+            if (isCjk)
+            {
+                if (!hasCjk && !looksCjkAlias) continue;
+            }
+            else
+            {
+                if (hasCjk) continue;
+            }
+
+            if (seen.Add(name))
+            {
+                list.Add((name, name));
+            }
+        }
+
+        return list.Count > 0 ? list.ToArray() : curated;
+    }
 
     private static readonly (string Tag, string Label)[] LyricColorOptions =
     {
@@ -1890,15 +1968,16 @@ public sealed partial class SettingsDialog : ContentDialog
             var rowBtn = new Button
             {
                 HorizontalAlignment = HorizontalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Left,
-                Padding = new Thickness(12, 8, 12, 8),
-                CornerRadius = new CornerRadius(11),
+                HorizontalContentAlignment = HorizontalAlignment.Center,
+                Height = 30,
+                Padding = new Thickness(12, 0, 12, 0),
+                CornerRadius = new CornerRadius(9),
                 BorderThickness = new Thickness(sel ? 1 : 0),
                 Background = new SolidColorBrush(sel ? Color.FromArgb(52, 255, 255, 255) : Colors.Transparent),
                 BorderBrush = new SolidColorBrush(sel ? Color.FromArgb(180, 255, 255, 255) : Colors.Transparent),
-                Foreground = new SolidColorBrush(sel ? Colors.White : Color.FromArgb(224, 255, 255, 255)),
+                Foreground = new SolidColorBrush(sel ? Colors.White : Color.FromArgb(228, 255, 255, 255)),
                 FontWeight = sel ? FontWeights.SemiBold : FontWeights.Normal,
-                FontSize = isFontDropdown ? 14.0 : 12.5,
+                FontSize = isFontDropdown ? 13.0 : 12.0,
                 Content = opt.Label,
             };
             if (isFontDropdown)
@@ -1922,14 +2001,18 @@ public sealed partial class SettingsDialog : ContentDialog
             var pt = anchor.TransformToVisual(_settingsRootGrid).TransformPoint(new Windows.Foundation.Point(0, 0));
             double rootW = Math.Max(400, _settingsRootGrid.ActualWidth);
             double rootH = Math.Max(300, _settingsRootGrid.ActualHeight);
-            double menuW = Math.Max(220, _settingsDropdownMenuCard.DesiredSize.Width > 20 ? _settingsDropdownMenuCard.DesiredSize.Width : 240);
-            double menuH = Math.Min(280, Math.Max(90, options.Length * 38 + 20));
-            double left = Math.Clamp(pt.X, 4, Math.Max(4, rootW - menuW - 8));
+            double desiredW = _settingsDropdownMenuCard.DesiredSize.Width > 20 ? _settingsDropdownMenuCard.DesiredSize.Width : 144;
+            double menuW = Math.Clamp(Math.Max(anchor.ActualWidth, desiredW), 124, 192);
+            double menuH = Math.Min(252, Math.Max(72, options.Length * 32 + 16));
+            // Center compact dropdown neatly under its trigger button
+            double centeredLeft = pt.X + (anchor.ActualWidth - menuW) * 0.5;
+            double left = Math.Clamp(centeredLeft, 4, Math.Max(4, rootW - menuW - 8));
             double top = pt.Y + anchor.ActualHeight + 6;
             if (top + menuH > rootH - 8)
             {
                 top = Math.Max(8, pt.Y - menuH - 6);
             }
+            _settingsDropdownMenuCard.Width = menuW;
             _settingsDropdownMenuCard.Margin = new Thickness(left, top, 0, 0);
         }
         catch { }

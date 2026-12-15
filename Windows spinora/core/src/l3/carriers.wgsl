@@ -91,8 +91,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     var albedo = u.tint_color.rgb;
     if (detail_mode >= 11.5 && detail_mode < 12.5) {
         // Mode 12: Zero-Resample Ultra-HD SDF-Masked Center-Cropped Rectangular Album Cover!
-        // `in.uv` spans [0..1, 0..1] across the 90.0 x 46.0 mm wide back window (aspect H/W = 46/90 = 0.511111).
-        let aspect_hw = 46.0 / 90.0;
+        // `in.uv` spans [0..1, 0..1] across the expanded 95.6 x 59.6 mm full back cover (aspect H/W = 59.6/95.6).
+        let aspect_hw = 59.6 / 95.6;
 
         // 1. Exact Vertical-Center UV Crop directly on the native HD 1:1 `t_artwork` texture (ZERO downscaling!)
         // Kept strictly in 100% uniform control flow for full DX12/Vulkan WGSL compliance.
@@ -108,10 +108,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         // Crisp optical micro-contrast unsharp preservation so cropped details stay razor-sharp!
         let sharp_art = clamp(c_mid + (c_mid - blur_avg) * 0.36, vec3<f32>(0.0), vec3<f32>(1.0));
 
-        // 2. Anti-aliased Signed Distance Field (SDF) Rounded-Rectangle Mask (`r_corner = 1.8 mm`)
+        // 2. Anti-aliased Signed Distance Field (SDF) Rounded-Rectangle Mask (`r_corner = 2.0 mm`)
         let half_box = vec2<f32>(0.5, 0.5 * aspect_hw);
         let p_box = (in.uv - vec2<f32>(0.5, 0.5)) * vec2<f32>(1.0, aspect_hw);
-        let corner_r = 1.8 / 90.0;
+        let corner_r = 2.0 / 95.6;
         let q = abs(p_box) - (half_box - vec2<f32>(corner_r));
         let sdf = length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - corner_r;
         let aa = max(fwidth(sdf), 0.0008);

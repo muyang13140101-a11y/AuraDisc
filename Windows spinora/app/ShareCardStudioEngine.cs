@@ -9,6 +9,7 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Text;
 using System.Diagnostics;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Text.Json;
@@ -77,6 +78,7 @@ public sealed class LyricCardRenderOptions
     public OpticalFxParams FxParams { get; set; } = new();
     public int AlignIndex { get; set; }
     public int SizeIndex { get; set; } = 1;
+    public double CustomFontScale { get; set; } = 0.0;
     public string FontFamily { get; set; } = "Microsoft YaHei UI";
     public Color? CustomTextColor { get; set; }
     public ShareCoverSourceMode CoverMode { get; set; } = ShareCoverSourceMode.MotionStreamPreferred;
@@ -141,7 +143,10 @@ public sealed class MotionCoverStreamSession : IDisposable
 
     public bool HasLiveFrame { get; private set; }
     public string ActiveSourceLabel { get; private set; } = "";
+    public string? ResolvedStreamSource { get; private set; }
+    public bool HasMotionResource => HasLiveFrame || !string.IsNullOrWhiteSpace(ResolvedStreamSource);
     public event Action? FrameUpdated;
+    public event Action? MotionAvailabilityChanged;
 
     public MotionCoverStreamSession(
         DispatcherQueue dispatcher,
@@ -197,6 +202,8 @@ public sealed class MotionCoverStreamSession : IDisposable
             }
 
             if (string.IsNullOrWhiteSpace(streamUrl) || ct.IsCancellationRequested || _disposed) return;
+            ResolvedStreamSource = streamUrl;
+            _dispatcher.TryEnqueue(() => MotionAvailabilityChanged?.Invoke());
 
             MediaSource? mediaSource;
             AdaptiveMediaSource? adaptiveSrc = null;
@@ -383,6 +390,55 @@ public sealed class MotionCoverStreamSession : IDisposable
     }
 
     /// <summary>
+    /// Guarantees real animated frames are ready in `_ringFrames` before offline video/Live Photo export.
+    /// If WinRT MediaPlayer has not buffered enough frames yet, directly decodes the cached MP4 or live stream
+    /// via bundled FFmpeg so dynamic cover exports NEVER degrade to a static image!
+    /// </summary>
+    public async Task<bool> EnsureExportFramesReadyAsync(Action<string>? onProgress = null, CancellationToken ct = default)
+    {
+        lock (_ringLock)
+        {
+            if (_ringFrames.Count >= 24 && _ringW > 0 && _ringH > 0)
+                return true;
+        }
+
+        for (int i = 0; i < 20 && string.IsNullOrWhiteSpace(ResolvedStreamSource); i++)
+        {
+            if (ct.IsCancellationRequested) return false;
+            await Task.Delay(100, ct).ConfigureAwait(false);
+        }
+
+        string? src = ResolvedStreamSource;
+        if (!string.IsNullOrWhiteSpace(src) && FfmpegMediaEngine.IsAvailable)
+        {
+            onProgress?.Invoke("正在高速解码动态封面视频帧...");
+            var (decoded, dw, dh) = await FfmpegMediaEngine.DecodeVideoFramesToBgraRingAsync(src, 720, 24, 144, ct).ConfigureAwait(false);
+            if (decoded.Count >= 6 && dw > 0 && dh > 0)
+            {
+                lock (_ringLock)
+                {
+                    _ringFrames.Clear();
+                    _ringFrames.AddRange(decoded);
+                    _ringW = dw;
+                    _ringH = dh;
+                }
+                HasLiveFrame = true;
+                return true;
+            }
+        }
+
+        for (int wait = 0; wait < 45; wait++)
+        {
+            var info = GetBufferedClipInfo();
+            if (info.Count >= 24) return true;
+            onProgress?.Invoke($"正在缓冲动态视频流 ({info.Count}/24)...");
+            await Task.Delay(100, ct).ConfigureAwait(false);
+        }
+
+        lock (_ringLock) return _ringFrames.Count > 0 && _ringW > 0 && _ringH > 0;
+    }
+
+    /// <summary>
     /// Reconstructs a smooth, seamlessly looping CanvasBitmap frame at timestamp `tSec` inside a `loopDurSec` MP4 export.
     /// </summary>
     public CanvasBitmap? CreateExportLoopFrameBitmap(CanvasDevice device, double tSec, double loopDurSec)
@@ -474,48 +530,48 @@ public static class ShareCardStudioEngine
 {
     public static readonly (string Label, string Series, string Sub)[] LyricThemes =
     {
-        ("实况流光幕", "流媒体光学", "Apple Music 动态视窗与流光柔焦衬底"),
-        ("液态玻璃牌", "流媒体光学", "全幅原画与自适应行数的液态玻璃铭牌"),
-        ("双联画廊框", "流媒体光学", "非对称左图右文画廊留白与进度尺"),
-        ("苏黎世网格", "瑞士平面刊物", "1968 国际主义十字网格与档案微字"),
-        ("独立刊物页", "瑞士平面刊物", "偏置构图、竖排时间码与序号诗行"),
-        ("潘通色卡单", "瑞士平面刊物", "打样裁切标与五格专辑实采色卡条"),
-        ("日版唱片碟", "实体唱片装帧", "厚纸封套 + OBI 侧标带 + 旋转融色流光 CD"),
-        ("千禧珠宝盒", "实体唱片装帧", "透明亚克力 CD 竖脊折光与内页歌词本"),
-        ("暗房接触片", "实体唱片装帧", "哈苏 120 胶片齿孔框与棉纸显影窗"),
-        ("唱片行小票", "实体唱片装帧", "锯齿收据、网点封面与曲目明细条码"),
-        ("孔版印刷画", "实体唱片装帧", "双专色大豆油墨网点与微错位丝网印"),
-        ("烫金亚麻盒", "实体唱片装帧", "织物亚麻礼盒与双道香槟金压凹细框"),
-        ("牛皮纸信封", "实体纸品手作", "邮政航空印戳、蜡封圆章与手写信笺框"),
-        ("复古拍立得", "实体纸品手作", "宽白边相纸框、手写角标与微斜胶带"),
-        ("老式磁带壳", "复古音像载体", "双卷轴卡带窗口、A/B 面标贴与刻度窗"),
-        ("老电影胶卷", "复古音像载体", "35mm 连续齿孔银幕画幅与暖色片基"),
-        ("博物馆展签", "画廊与典藏", "美术馆极简白墙、作品铭牌与策展批注"),
-        ("手账贴纸本", "实体纸品手作", "点阵手账页、和纸胶带与虚线剪贴框"),
-        ("霓虹灯牌夜", "都市光影", "暗夜街景双色霓虹外发光描边灯箱"),
-        ("典藏明信片", "实体纸品手作", "圆角邮票框、分栏虚线与纪念邮戳"),
-        ("文艺书签卡", "画廊与典藏", "修长书签构图、顶部系绳孔与衬线诗行"),
-        ("黑胶试听台", "实体唱片装帧", "深胡桃木纹台面、试听机唱臂与旋转 CD"),
-        ("数字终端屏", "复古音像载体", "CRT 扫描线荧光绿终端与等宽时间码"),
-        ("水彩晕染笺", "画廊与典藏", "柔和封面水彩扩散底纹与宣纸留白框"),
+        ("流光幕", "流媒体光学", "Apple Music 动态视窗与流光柔焦衬底"),
+        ("玻璃牌", "流媒体光学", "全幅原画与自适应行数的液态玻璃铭牌"),
+        ("双画廊", "流媒体光学", "非对称左图右文画廊留白与进度尺"),
+        ("网格页", "瑞士平面刊物", "1968 国际主义十字网格与档案微字"),
+        ("刊物页", "瑞士平面刊物", "偏置构图、竖排时间码与序号诗行"),
+        ("色卡单", "瑞士平面刊物", "打样裁切标与五格专辑实采色卡条"),
+        ("唱片碟", "实体唱片装帧", "厚纸封套 + OBI 侧标带 + 旋转融色流光 CD"),
+        ("珠宝盒", "实体唱片装帧", "透明亚克力 CD 竖脊折光与内页歌词本"),
+        ("接触片", "实体唱片装帧", "哈苏 120 胶片齿孔框与棉纸显影窗"),
+        ("小票单", "实体唱片装帧", "锯齿收据、网点封面与曲目明细条码"),
+        ("孔版画", "实体唱片装帧", "双专色大豆油墨网点与微错位丝网印"),
+        ("亚麻盒", "实体唱片装帧", "织物亚麻礼盒与双道香槟金压凹细框"),
+        ("牛皮信", "实体纸品手作", "邮政航空印戳、蜡封圆章与手写信笺框"),
+        ("拍立得", "实体纸品手作", "宽白边相纸框、手写角标与微斜胶带"),
+        ("磁带壳", "复古音像载体", "双卷轴卡带窗口、A/B 面标贴与刻度窗"),
+        ("电影卷", "复古音像载体", "35mm 连续齿孔银幕画幅与暖色片基"),
+        ("展签卡", "画廊与典藏", "美术馆极简白墙、作品铭牌与策展批注"),
+        ("手账本", "实体纸品手作", "点阵手账页、和纸胶带与虚线剪贴框"),
+        ("霓虹夜", "都市光影", "暗夜街景双色霓虹外发光描边灯箱"),
+        ("明信片", "实体纸品手作", "圆角邮票框、分栏虚线与纪念邮戳"),
+        ("书签卡", "画廊与典藏", "修长书签构图、顶部系绳孔与衬线诗行"),
+        ("试听台", "实体唱片装帧", "深胡桃木纹台面、试听机唱臂与旋转 CD"),
+        ("终端屏", "复古音像载体", "CRT 扫描线荧光绿终端与等宽时间码"),
+        ("水彩笺", "画廊与典藏", "柔和封面水彩扩散底纹与宣纸留白框"),
     };
 
     public static readonly (string Label, string Sub)[] OpticalFxSpecs = PremiumVisualFxEngine.FxSpecs;
 
     public static readonly (string Label, string Sub)[] SurfaceSpecs =
     {
-        ("丝滑光学镜面", "抗反射镀膜高光与无损数码光泽"),
-        ("纯棉水彩艺术纸", "300g 冷压长绒棉纤维与柔边纸云"),
-        ("暗房银盐颗粒", "35mm 卤化银有机团簇与暗角压边"),
-        ("黑胶亚麻织纹", "6px 经纬交织书衣布纹与压痕"),
-        ("拉丝钛金属板", "横向微米级拉丝金属质感与冷调高光"),
-        ("和纸宣纸纤维", "长纤维桑皮丝缕与温润东方宣纸感"),
-        ("牛皮纸档案袋", "暖赭再生牛皮纸斑点与复古邮袋质感"),
-        ("磨砂亚克力板", "高透微磨砂颗粒与边缘光学亮边"),
-        ("天鹅绒深哑光", "丝绒吸光暗调与中心柔和微光晕"),
-        ("复古报纸网点", "经典油墨印刷网点矩阵与微黄报刊感"),
-        ("镭射炫彩箔膜", "斜向彩虹干涉全息反光箔膜"),
-        ("羊皮纸手稿卷", "古典暖褐斑驳羊皮纸与焦糖做旧边框"),
+        ("光学镜", "抗反射镀膜高光与无损数码光泽"),
+        ("纯棉纸", "300g 冷压长绒棉纤维与柔边纸云"),
+        ("银盐粒", "35mm 卤化银有机团簇与暗角压边"),
+        ("亚麻纹", "6px 经纬交织书衣布纹与压痕"),
+        ("拉丝钛", "横向微米级拉丝金属质感与冷调高光"),
+        ("宣纸纹", "长纤维桑皮丝缕与温润东方宣纸感"),
+        ("牛皮纸", "暖赭再生牛皮纸斑点与复古邮袋质感"),
+        ("磨砂板", "高透微磨砂颗粒与边缘光学亮边"),
+        ("天鹅绒", "丝绒吸光暗调与中心柔和微光晕"),
+        ("报纸点", "经典油墨印刷网点矩阵与微黄报刊感"),
+        ("镭射箔", "斜向彩虹干涉全息反光箔膜"),
+        ("羊皮卷", "古典暖褐斑驳羊皮纸与焦糖做旧边框"),
     };
 
     public static readonly (string Label, string Sub)[] SongCardStyles =
@@ -528,9 +584,40 @@ public static class ShareCardStudioEngine
         ("美术馆纯棉留白框", "300g 棉纸大留白 + 深投影封面 + 私人推荐语"),
     };
 
-    private static CanvasDevice? _grainDevice;
-    private static readonly CanvasBitmap?[] _surfaceTiles = new CanvasBitmap?[12];
-    private static readonly CanvasBitmap?[] _surfaceNrmTiles = new CanvasBitmap?[12];
+    private sealed class GrainTileSet : IDisposable
+    {
+        public bool Loaded;
+        public readonly CanvasBitmap?[] SurfaceTiles = new CanvasBitmap?[12];
+        public readonly CanvasBitmap?[] SurfaceNrmTiles = new CanvasBitmap?[12];
+
+        public void Dispose()
+        {
+            for (int t = 0; t < SurfaceTiles.Length; t++)
+            {
+                SurfaceTiles[t]?.Dispose();
+                SurfaceTiles[t] = null;
+                SurfaceNrmTiles[t]?.Dispose();
+                SurfaceNrmTiles[t] = null;
+            }
+            Loaded = false;
+        }
+    }
+
+    private static readonly ConditionalWeakTable<CanvasDevice, GrainTileSet> _deviceGrainTiles = new();
+
+    public static void ReleaseDeviceResources(CanvasDevice? device)
+    {
+        if (device == null) return;
+        if (_deviceGrainTiles.TryGetValue(device, out var set))
+        {
+            lock (set)
+            {
+                set.Dispose();
+            }
+            _deviceGrainTiles.Remove(device);
+        }
+        PremiumVisualFxEngine.ReleaseDeviceResources(device);
+    }
     private static readonly string[] _materialTextureSlugs =
     {
         "mat_00_pure_optical",
@@ -625,58 +712,58 @@ public static class ShareCardStudioEngine
 
     public static string ToHex(Color c) => $"#{c.R:X2}{c.G:X2}{c.B:X2}";
 
-    private static void EnsureGrainTiles(CanvasDevice device)
+    private static GrainTileSet EnsureGrainTiles(CanvasDevice device)
     {
-        if (_grainDevice == device && _surfaceTiles[1] != null)
-            return;
+        var set = _deviceGrainTiles.GetOrCreateValue(device);
+        if (set.Loaded)
+            return set;
 
-        for (int t = 0; t < _surfaceTiles.Length; t++)
+        lock (set)
         {
-            _surfaceTiles[t]?.Dispose();
-            _surfaceTiles[t] = null;
-            _surfaceNrmTiles[t]?.Dispose();
-            _surfaceNrmTiles[t] = null;
-        }
-        _grainDevice = device;
+            if (set.Loaded)
+                return set;
 
-        // Load real 1024x1024 studio-scanned & Gemini seamless PBR texture packs (Albedo + Normal/Roughness/Height)
-        string matDir = Path.Combine(AppContext.BaseDirectory, "Assets", "Textures", "Materials");
-        int loadedPacks = 0;
-        if (Directory.Exists(matDir))
-        {
-            try
+            // Load real 1024x1024 studio-scanned & Gemini seamless PBR texture packs (Albedo + Normal/Roughness/Height)
+            string matDir = Path.Combine(AppContext.BaseDirectory, "Assets", "Textures", "Materials");
+            int loadedPacks = 0;
+            if (Directory.Exists(matDir))
             {
-                Task.Run(async () =>
+                try
                 {
-                    var tasks = new Task[12];
+                    Task.Run(async () =>
+                    {
+                        var tasks = new Task[12];
+                        for (int idx = 0; idx < 12; idx++)
+                        {
+                            int slot = idx;
+                            string slug = _materialTextureSlugs[slot];
+                            string albPath = Path.Combine(matDir, $"{slug}_albedo.png");
+                            string nrmPath = Path.Combine(matDir, $"{slug}_nrm.png");
+                            tasks[slot] = Task.Run(async () =>
+                            {
+                                if (File.Exists(albPath))
+                                    set.SurfaceTiles[slot] = await CanvasBitmap.LoadAsync(device, albPath);
+                                if (File.Exists(nrmPath))
+                                    set.SurfaceNrmTiles[slot] = await CanvasBitmap.LoadAsync(device, nrmPath);
+                            });
+                        }
+                        await Task.WhenAll(tasks);
+                    }).GetAwaiter().GetResult();
+
                     for (int idx = 0; idx < 12; idx++)
                     {
-                        int slot = idx;
-                        string slug = _materialTextureSlugs[slot];
-                        string albPath = Path.Combine(matDir, $"{slug}_albedo.png");
-                        string nrmPath = Path.Combine(matDir, $"{slug}_nrm.png");
-                        tasks[slot] = Task.Run(async () =>
-                        {
-                            if (File.Exists(albPath))
-                                _surfaceTiles[slot] = await CanvasBitmap.LoadAsync(device, albPath);
-                            if (File.Exists(nrmPath))
-                                _surfaceNrmTiles[slot] = await CanvasBitmap.LoadAsync(device, nrmPath);
-                        });
+                        if (set.SurfaceTiles[idx] != null && set.SurfaceNrmTiles[idx] != null)
+                            loadedPacks++;
                     }
-                    await Task.WhenAll(tasks);
-                }).GetAwaiter().GetResult();
-
-                for (int idx = 0; idx < 12; idx++)
-                {
-                    if (_surfaceTiles[idx] != null && _surfaceNrmTiles[idx] != null)
-                        loadedPacks++;
                 }
+                catch { }
             }
-            catch { }
-        }
 
-        if (loadedPacks == 12)
-            return;
+            if (loadedPacks == 12)
+            {
+                set.Loaded = true;
+                return set;
+            }
 
         const int sz = 512;
         var rng = new Random(196805);
@@ -775,10 +862,16 @@ public static class ShareCardStudioEngine
         byte[][] all = { cotton, halide, linen, metal, washi, kraft, frost, news, parch };
         int[] slots = { 1, 2, 3, 4, 5, 6, 7, 9, 11 };
         var fmt = Windows.Graphics.DirectX.DirectXPixelFormat.B8G8R8A8UIntNormalized;
-        for (int k = 0; k < all.Length; k++)
-        {
-            PremultiplyInPlace(all[k]);
-            _surfaceTiles[slots[k]] = CanvasBitmap.CreateFromBytes(device, all[k], sz, sz, fmt, 96f, CanvasAlphaMode.Premultiplied);
+            for (int k = 0; k < all.Length; k++)
+            {
+                if (set.SurfaceTiles[slots[k]] == null)
+                {
+                    PremultiplyInPlace(all[k]);
+                    set.SurfaceTiles[slots[k]] = CanvasBitmap.CreateFromBytes(device, all[k], sz, sz, fmt, 96f, CanvasAlphaMode.Premultiplied);
+                }
+            }
+            set.Loaded = true;
+            return set;
         }
     }
 
@@ -1171,6 +1264,191 @@ public static class ShareCardStudioEngine
     // =========================================================================
     // SHARED 1080P 60FPS PHASE-LOCKED MP4 EXPORT PIPELINE (6s / 10s / 15s)
     // =========================================================================
+    private static (byte[]? Pixels, int Width, int Height) SnapshotCoverPixels(CanvasBitmap? staticCover)
+    {
+        if (staticCover == null) return (null, 0, 0);
+        try
+        {
+            int w = (int)staticCover.SizeInPixels.Width;
+            int h = (int)staticCover.SizeInPixels.Height;
+            if (w > 0 && h > 0)
+            {
+                return (staticCover.GetPixelBytes(), w, h);
+            }
+        }
+        catch { }
+        return (null, 0, 0);
+    }
+
+    private static async Task<string> RenderAndEncodeMp4OnDeviceAsync(
+        CanvasDevice exportDevice,
+        CanvasBitmap? exportStaticCover,
+        int outW,
+        int outH,
+        int dur,
+        string outPath,
+        MotionCoverStreamSession? motionSession,
+        Action<CanvasDevice, CanvasDrawingSession, double, double, ICanvasImage?> renderFrameCallback,
+        Action<string>? onProgressStatus)
+    {
+        const int fps = 60;
+        int totalFrames = dur * fps;
+        using var target = new CanvasRenderTarget(exportDevice, outW, outH, 96f);
+
+        // Primary industrial-grade path: Bundled FFmpeg (NVENC -> QSV -> AMF -> libx264 CRF 16, BT.709 yuv420p +faststart)
+        if (FfmpegMediaEngine.IsAvailable)
+        {
+            await FfmpegMediaEngine.EncodeRawBgraToMp4Async(
+                outW,
+                outH,
+                fps,
+                totalFrames,
+                outPath,
+                frameIdx =>
+                {
+                    double t = (double)frameIdx / fps;
+                    byte[] bgra;
+                    lock (_win2dExportLock)
+                    {
+                        using var motionBmp = motionSession?.CreateExportLoopFrameBitmap(exportDevice, t, dur);
+                        using (var ds = target.CreateDrawingSession())
+                        {
+                            ds.Clear(Colors.Black);
+                            renderFrameCallback(exportDevice, ds, t, dur, (ICanvasImage?)motionBmp ?? exportStaticCover);
+                        }
+                        bgra = target.GetPixelBytes();
+                    }
+                    for (int a = 3; a < bgra.Length; a += 4)
+                        bgra[a] = 255;
+                    return bgra;
+                },
+                (_, statusText) => onProgressStatus?.Invoke(statusText)).ConfigureAwait(false);
+            return outPath;
+        }
+
+        // Fallback path if ffmpeg.exe is missing: WinRT MediaTranscoder
+        int frameIdx = 0;
+        int stride = outW * 4;
+        byte[] flippedBgra = new byte[stride * outH];
+        Exception? sampleError = null;
+        var videoProps = VideoEncodingProperties.CreateUncompressed(MediaEncodingSubtypes.Bgra8, (uint)outW, (uint)outH);
+        videoProps.FrameRate.Numerator = fps;
+        videoProps.FrameRate.Denominator = 1;
+
+        MediaStreamSource CreateMss()
+        {
+            frameIdx = 0;
+            sampleError = null;
+            var m = new MediaStreamSource(new VideoStreamDescriptor(videoProps))
+            {
+                Duration = TimeSpan.FromSeconds(dur),
+                CanSeek = false,
+                IsLive = false,
+                BufferTime = TimeSpan.Zero,
+            };
+            m.Starting += (_, startArgs) =>
+            {
+                startArgs.Request.SetActualStartPosition(TimeSpan.Zero);
+            };
+            m.SampleRequested += (_, args) =>
+            {
+                try
+                {
+                    if (sampleError != null || frameIdx >= totalFrames)
+                    {
+                        args.Request.Sample = null;
+                        return;
+                    }
+                    long curTicks = (long)Math.Round(frameIdx * (double)TimeSpan.TicksPerSecond / fps);
+                    long nextTicks = (long)Math.Round((frameIdx + 1) * (double)TimeSpan.TicksPerSecond / fps);
+                    double t = (double)frameIdx / fps;
+
+                    byte[] bgra;
+                    lock (_win2dExportLock)
+                    {
+                        using var motionBmp = motionSession?.CreateExportLoopFrameBitmap(exportDevice, t, dur);
+                        using (var ds = target.CreateDrawingSession())
+                        {
+                            ds.Clear(Colors.Black);
+                            renderFrameCallback(exportDevice, ds, t, dur, (ICanvasImage?)motionBmp ?? exportStaticCover);
+                        }
+                        bgra = target.GetPixelBytes();
+                    }
+
+                    for (int y = 0; y < outH; y++)
+                    {
+                        int srcRow = y * stride;
+                        int dstRow = (outH - 1 - y) * stride;
+                        System.Buffer.BlockCopy(bgra, srcRow, flippedBgra, dstRow, stride);
+                        for (int a = dstRow + 3; a < dstRow + stride; a += 4)
+                        {
+                            flippedBgra[a] = 255;
+                        }
+                    }
+
+                    var sample = MediaStreamSample.CreateFromBuffer(flippedBgra.AsBuffer(), TimeSpan.FromTicks(curTicks));
+                    sample.Duration = TimeSpan.FromTicks(Math.Max(1, nextTicks - curTicks));
+                    sample.KeyFrame = true;
+                    args.Request.Sample = sample;
+                    frameIdx++;
+
+                    if (frameIdx % 90 == 0)
+                    {
+                        GC.Collect(2, GCCollectionMode.Optimized);
+                    }
+
+                    if (frameIdx % 30 == 0 || frameIdx == totalFrames)
+                    {
+                        int pct = (int)Math.Round(frameIdx * 100.0 / totalFrames);
+                        onProgressStatus?.Invoke($"正在编码 {dur}s · 60fps ({pct}%)...");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    sampleError = ex;
+                    args.Request.Sample = null;
+                }
+            };
+            return m;
+        }
+
+        var profile = MediaEncodingProfile.CreateMp4(VideoEncodingQuality.HD1080p);
+        profile.Video.Width = (uint)outW;
+        profile.Video.Height = (uint)outH;
+        profile.Video.FrameRate.Numerator = fps;
+        profile.Video.FrameRate.Denominator = 1;
+        profile.Video.Bitrate = 28_000_000;
+        profile.Audio = null;
+
+        using (var outStream = File.Open(outPath, FileMode.Create, FileAccess.ReadWrite).AsRandomAccessStream())
+        {
+            var transcoder = new MediaTranscoder { HardwareAccelerationEnabled = true };
+            var prep = await transcoder.PrepareMediaStreamSourceTranscodeAsync(CreateMss(), outStream, profile);
+            if (!prep.CanTranscode)
+            {
+                outStream.Seek(0);
+                transcoder = new MediaTranscoder { HardwareAccelerationEnabled = false };
+                prep = await transcoder.PrepareMediaStreamSourceTranscodeAsync(CreateMss(), outStream, profile);
+                if (!prep.CanTranscode)
+                {
+                    throw new InvalidOperationException($"视频编码器不可用 ({prep.FailureReason})");
+                }
+            }
+            await prep.TranscodeAsync();
+            await outStream.FlushAsync();
+        }
+        if (sampleError != null)
+        {
+            throw new InvalidOperationException($"视频帧渲染失败：{sampleError.Message}", sampleError);
+        }
+        var fiOut = new FileInfo(outPath);
+        if (!fiOut.Exists || fiOut.Length < 8192)
+        {
+            throw new InvalidOperationException("视频编码输出为空文件，请重试");
+        }
+        return outPath;
+    }
+
     public static async Task<string> ExportPhaseLockedMp4Async(
         int outW,
         int outH,
@@ -1186,8 +1464,6 @@ public static class ShareCardStudioEngine
         outW = (outW + 1) & ~1;
         outH = (outH + 1) & ~1;
         int dur = durationSec is 6 or 10 or 15 ? durationSec : 10;
-        const int fps = 60;
-        int totalFrames = dur * fps;
 
         string outPath;
         if (!string.IsNullOrWhiteSpace(explicitOutPath))
@@ -1203,193 +1479,153 @@ public static class ShareCardStudioEngine
             outPath = Path.Combine(videos, $"{filePrefix}_{dur}s_60fps_{DateTime.Now:yyyyMMdd_HHmmss}.mp4");
         }
 
-        // Wait up to 4.5s for at least 72 buffered motion frames (~3s full dynamic loop) before encoding
-        if (!skipMotionWaitAndPause && motionSession != null)
+        // Snapshot staticCover raw bytes on caller thread BEFORE offloading to ThreadPool (never touch UI CanvasBitmap off-thread!)
+        var (staticCoverPx, staticW, staticH) = SnapshotCoverPixels(staticCover);
+
+        return await Task.Run(async () =>
         {
-            for (int wait = 0; wait < 45; wait++)
+            if (!skipMotionWaitAndPause && motionSession != null)
             {
-                var info = motionSession.GetBufferedClipInfo();
-                if (info.Count >= 72) break;
-                onProgressStatus?.Invoke($"正在缓冲 1080P 完整动态视频流 ({info.Count}/72)...");
-                await Task.Delay(100);
-            }
-        }
-
-        if (!skipMotionWaitAndPause)
-        {
-            IsExportingVideo = true;
-            motionSession?.SetExportPaused(true);
-        }
-        try
-        {
-            var device = CanvasDevice.GetSharedDevice();
-            using var target = new CanvasRenderTarget(device, outW, outH, 96f);
-
-            // Primary industrial-grade path: Bundled FFmpeg (NVENC -> QSV -> AMF -> libx264 CRF 16, BT.709 yuv420p +faststart)
-            if (FfmpegMediaEngine.IsAvailable)
-            {
-                await FfmpegMediaEngine.EncodeRawBgraToMp4Async(
-                    outW,
-                    outH,
-                    fps,
-                    totalFrames,
-                    outPath,
-                    frameIdx =>
-                    {
-                        double t = (double)frameIdx / fps;
-                        byte[] bgra;
-                        lock (_win2dExportLock)
-                        {
-                            using var motionBmp = motionSession?.CreateExportLoopFrameBitmap(device, t, dur);
-                            using (var ds = target.CreateDrawingSession())
-                            {
-                                ds.Clear(Colors.Black);
-                                renderFrameCallback(device, ds, t, dur, (ICanvasImage?)motionBmp ?? staticCover);
-                            }
-                            bgra = target.GetPixelBytes();
-                        }
-                        // Force opaque alpha = 255 in-place; Win2D GetPixelBytes is already top-down BGRA for FFmpeg rawvideo
-                        for (int a = 3; a < bgra.Length; a += 4)
-                            bgra[a] = 255;
-                        return bgra;
-                    },
-                    (_, statusText) => onProgressStatus?.Invoke(statusText)).ConfigureAwait(false);
-                return outPath;
+                await motionSession.EnsureExportFramesReadyAsync(onProgressStatus).ConfigureAwait(false);
             }
 
-            // Fallback path if ffmpeg.exe is missing: WinRT MediaTranscoder
-
-            int frameIdx = 0;
-            int stride = outW * 4;
-            byte[] flippedBgra = new byte[stride * outH];
-            Exception? sampleError = null;
-            var videoProps = VideoEncodingProperties.CreateUncompressed(MediaEncodingSubtypes.Bgra8, (uint)outW, (uint)outH);
-            videoProps.FrameRate.Numerator = fps;
-            videoProps.FrameRate.Denominator = 1;
-
-            MediaStreamSource CreateMss()
-            {
-                frameIdx = 0;
-                sampleError = null;
-                var m = new MediaStreamSource(new VideoStreamDescriptor(videoProps))
-                {
-                    Duration = TimeSpan.FromSeconds(dur),
-                    CanSeek = false,
-                    IsLive = false,
-                    BufferTime = TimeSpan.Zero,
-                };
-                m.Starting += (_, startArgs) =>
-                {
-                    startArgs.Request.SetActualStartPosition(TimeSpan.Zero);
-                };
-                m.SampleRequested += (_, args) =>
-                {
-                    try
-                    {
-                        if (sampleError != null || frameIdx >= totalFrames)
-                        {
-                            args.Request.Sample = null;
-                            return;
-                        }
-                        long curTicks = (long)Math.Round(frameIdx * (double)TimeSpan.TicksPerSecond / fps);
-                        long nextTicks = (long)Math.Round((frameIdx + 1) * (double)TimeSpan.TicksPerSecond / fps);
-                        double t = (double)frameIdx / fps;
-
-                        byte[] bgra;
-                        lock (_win2dExportLock)
-                        {
-                            using var motionBmp = motionSession?.CreateExportLoopFrameBitmap(device, t, dur);
-                            using (var ds = target.CreateDrawingSession())
-                            {
-                                ds.Clear(Colors.Black);
-                                renderFrameCallback(device, ds, t, dur, (ICanvasImage?)motionBmp ?? staticCover);
-                            }
-                            // Guaranteed GPU flush + exact opaque BGRA readback (prevents cross-GPU black/corrupt DX11 surfaces)
-                            bgra = target.GetPixelBytes();
-                        }
-
-                        // Flip rows vertically for MediaStreamSource BGRA8 DIB scanline order and force opaque alpha = 255
-                        for (int y = 0; y < outH; y++)
-                        {
-                            int srcRow = y * stride;
-                            int dstRow = (outH - 1 - y) * stride;
-                            System.Buffer.BlockCopy(bgra, srcRow, flippedBgra, dstRow, stride);
-                            for (int a = dstRow + 3; a < dstRow + stride; a += 4)
-                            {
-                                flippedBgra[a] = 255;
-                            }
-                        }
-
-                        var sample = MediaStreamSample.CreateFromBuffer(flippedBgra.AsBuffer(), TimeSpan.FromTicks(curTicks));
-                        sample.Duration = TimeSpan.FromTicks(Math.Max(1, nextTicks - curTicks));
-                        sample.KeyFrame = true;
-                        args.Request.Sample = sample;
-                        frameIdx++;
-
-                        if (frameIdx % 90 == 0)
-                        {
-                            GC.Collect(2, GCCollectionMode.Optimized);
-                        }
-
-                        if (frameIdx % 30 == 0 || frameIdx == totalFrames)
-                        {
-                            int pct = (int)Math.Round(frameIdx * 100.0 / totalFrames);
-                            onProgressStatus?.Invoke($"正在编码 {dur}s · 60fps ({pct}%)...");
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        sampleError = ex;
-                        args.Request.Sample = null;
-                    }
-                };
-                return m;
-            }
-
-            var profile = MediaEncodingProfile.CreateMp4(VideoEncodingQuality.HD1080p);
-            profile.Video.Width = (uint)outW;
-            profile.Video.Height = (uint)outH;
-            profile.Video.FrameRate.Numerator = fps;
-            profile.Video.FrameRate.Denominator = 1;
-            profile.Video.Bitrate = 28_000_000;
-            profile.Audio = null;
-
-            using (var outStream = File.Open(outPath, FileMode.Create, FileAccess.ReadWrite).AsRandomAccessStream())
-            {
-                var transcoder = new MediaTranscoder { HardwareAccelerationEnabled = true };
-                var prep = await transcoder.PrepareMediaStreamSourceTranscodeAsync(CreateMss(), outStream, profile);
-                if (!prep.CanTranscode)
-                {
-                    outStream.Seek(0);
-                    transcoder = new MediaTranscoder { HardwareAccelerationEnabled = false };
-                    prep = await transcoder.PrepareMediaStreamSourceTranscodeAsync(CreateMss(), outStream, profile);
-                    if (!prep.CanTranscode)
-                    {
-                        throw new InvalidOperationException($"视频编码器不可用 ({prep.FailureReason})");
-                    }
-                }
-                await prep.TranscodeAsync();
-                await outStream.FlushAsync();
-            }
-            if (sampleError != null)
-            {
-                throw new InvalidOperationException($"视频帧渲染失败：{sampleError.Message}", sampleError);
-            }
-            var fiOut = new FileInfo(outPath);
-            if (!fiOut.Exists || fiOut.Length < 8192)
-            {
-                throw new InvalidOperationException("视频编码输出为空文件，请重试");
-            }
-            return outPath;
-        }
-        finally
-        {
             if (!skipMotionWaitAndPause)
             {
+                IsExportingVideo = true;
+                motionSession?.SetExportPaused(true);
+            }
+            CanvasDevice? exportDevice = null;
+            try
+            {
+                exportDevice = new CanvasDevice();
+                using var exportStaticCover = (staticCoverPx != null && staticW > 0 && staticH > 0)
+                    ? CanvasBitmap.CreateFromBytes(exportDevice, staticCoverPx, staticW, staticH, Windows.Graphics.DirectX.DirectXPixelFormat.B8G8R8A8UIntNormalized)
+                    : null;
+
+                return await RenderAndEncodeMp4OnDeviceAsync(
+                    exportDevice, exportStaticCover, outW, outH, dur, outPath,
+                    motionSession, renderFrameCallback, onProgressStatus).ConfigureAwait(false);
+            }
+            finally
+            {
+                ReleaseDeviceResources(exportDevice);
+                exportDevice?.Dispose();
+                if (!skipMotionWaitAndPause)
+                {
+                    motionSession?.SetExportPaused(false);
+                    IsExportingVideo = false;
+                }
+            }
+        }).ConfigureAwait(false);
+    }
+
+    public enum LivePhotoExportFormat
+    {
+        AndroidJpg = 0,
+        IosMov = 1,
+    }
+
+    public static async Task<string> ExportLivePhotoByFormatAsync(
+        LivePhotoExportFormat format,
+        int jpgW,
+        int jpgH,
+        int movW,
+        int movH,
+        double keyFrameSec,
+        int movDurationSec,
+        string filePrefix,
+        string targetPath,
+        CanvasBitmap? staticCover,
+        MotionCoverStreamSession? motionSession,
+        Action<CanvasDevice, CanvasDrawingSession, double, double, ICanvasImage?> renderStillCallback,
+        Action<CanvasDevice, CanvasDrawingSession, double, double, ICanvasImage?> renderVideoCallback,
+        Action<string>? onProgressStatus = null)
+    {
+        movW = (movW + 1) & ~1;
+        movH = (movH + 1) & ~1;
+        int dur = movDurationSec is 6 or 10 or 15 ? movDurationSec : 10;
+
+        string dir = Path.GetDirectoryName(targetPath) ?? Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
+        Directory.CreateDirectory(dir);
+        string baseName = Path.GetFileNameWithoutExtension(targetPath);
+        string outPath = format == LivePhotoExportFormat.IosMov
+            ? Path.Combine(dir, baseName + ".mov")
+            : Path.Combine(dir, baseName + ".jpg");
+        string tempMp4 = Path.Combine(Path.GetTempPath(), $"auradisc_lp_{Guid.NewGuid():N}.mp4");
+        string contentUuid = Guid.NewGuid().ToString("D").ToUpperInvariant();
+
+        // Snapshot staticCover raw bytes on caller thread BEFORE offloading to ThreadPool
+        var (staticCoverPx, staticW, staticH) = SnapshotCoverPixels(staticCover);
+
+        return await Task.Run(async () =>
+        {
+            if (motionSession != null)
+            {
+                await motionSession.EnsureExportFramesReadyAsync(onProgressStatus).ConfigureAwait(false);
+            }
+
+            IsExportingVideo = true;
+            motionSession?.SetExportPaused(true);
+            CanvasDevice? exportDevice = null;
+            try
+            {
+                exportDevice = new CanvasDevice();
+                using var exportStaticCover = (staticCoverPx != null && staticW > 0 && staticH > 0)
+                    ? CanvasBitmap.CreateFromBytes(exportDevice, staticCoverPx, staticW, staticH, Windows.Graphics.DirectX.DirectXPixelFormat.B8G8R8A8UIntNormalized)
+                    : null;
+
+                byte[]? rawJpg = null;
+                if (format == LivePhotoExportFormat.AndroidJpg)
+                {
+                    onProgressStatus?.Invoke("正在生成安卓实况封面帧 (JPG)...");
+                    using var jpgTarget = new CanvasRenderTarget(exportDevice, jpgW, jpgH, 96f);
+                    lock (_win2dExportLock)
+                    {
+                        using var stillMotionBmp = motionSession?.CreateExportLoopFrameBitmap(exportDevice, keyFrameSec, Math.Max(3, dur));
+                        using var ds = jpgTarget.CreateDrawingSession();
+                        ds.Clear(Colors.Black);
+                        renderStillCallback(exportDevice, ds, keyFrameSec, Math.Max(3, dur), (ICanvasImage?)stillMotionBmp ?? exportStaticCover);
+                    }
+                    using var jpgMs = new InMemoryRandomAccessStream();
+                    await jpgTarget.SaveAsync(jpgMs, CanvasBitmapFileFormat.Jpeg, 0.96f);
+                    jpgMs.Seek(0);
+                    rawJpg = new byte[jpgMs.Size];
+                    await jpgMs.ReadAsync(rawJpg.AsBuffer(), (uint)jpgMs.Size, InputStreamOptions.None);
+                }
+
+                await RenderAndEncodeMp4OnDeviceAsync(
+                    exportDevice, exportStaticCover, movW, movH, dur, tempMp4,
+                    motionSession, renderVideoCallback, onProgressStatus).ConfigureAwait(false);
+
+                if (format == LivePhotoExportFormat.AndroidJpg)
+                {
+                    onProgressStatus?.Invoke("正在封装安卓实况照片 (Motion Photo JPG)...");
+                    byte[] mp4Bytes = await File.ReadAllBytesAsync(tempMp4).ConfigureAwait(false);
+                    LivePhotoPackager.WriteLivePhotoJpegWithUuid(rawJpg!, outPath, contentUuid, mp4Bytes);
+                }
+                else
+                {
+                    onProgressStatus?.Invoke("正在封装 iOS 实况视频 (QuickTime MOV)...");
+                    if (FfmpegMediaEngine.IsAvailable)
+                        await FfmpegMediaEngine.RemuxMp4ToAppleLivePhotoMovAsync(tempMp4, outPath, contentUuid).ConfigureAwait(false);
+                    else
+                        LivePhotoPackager.ConvertMp4ToLivePhotoMov(tempMp4, outPath, contentUuid);
+                }
+
+                var fi = new FileInfo(outPath);
+                if (!fi.Exists || fi.Length < 8192)
+                    throw new InvalidOperationException("实况输出校验失败（文件为空或异常），请重试");
+                return outPath;
+            }
+            finally
+            {
+                ReleaseDeviceResources(exportDevice);
+                exportDevice?.Dispose();
                 motionSession?.SetExportPaused(false);
                 IsExportingVideo = false;
+                try { if (File.Exists(tempMp4)) File.Delete(tempMp4); } catch { }
             }
-        }
+        }).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -1410,78 +1646,86 @@ public static class ShareCardStudioEngine
         Action<CanvasDevice, CanvasDrawingSession, double, double, ICanvasImage?> renderVideoCallback,
         Action<string>? onProgressStatus = null)
     {
+        movW = (movW + 1) & ~1;
+        movH = (movH + 1) & ~1;
+        int dur = movDurationSec is 6 or 10 or 15 ? movDurationSec : 10;
+
         string dir = Path.GetDirectoryName(targetJpgPath) ?? Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
         Directory.CreateDirectory(dir);
         string baseName = Path.GetFileNameWithoutExtension(targetJpgPath);
         string jpgPath = Path.Combine(dir, baseName + ".jpg");
         string movPath = Path.Combine(dir, baseName + ".mov");
         string tempMp4 = Path.Combine(Path.GetTempPath(), $"auradisc_lp_{Guid.NewGuid():N}.mp4");
-
         string contentUuid = Guid.NewGuid().ToString("D").ToUpperInvariant();
-        // Pre-buffer dynamic cover frames BEFORE pausing motionSession so ExportPhaseLockedMp4Async has a complete loop
-        if (motionSession != null)
+
+        var (staticCoverPx, staticW, staticH) = SnapshotCoverPixels(staticCover);
+
+        return await Task.Run(async () =>
         {
-            for (int wait = 0; wait < 45; wait++)
+            if (motionSession != null)
             {
-                var info = motionSession.GetBufferedClipInfo();
-                if (info.Count >= 72) break;
-                onProgressStatus?.Invoke($"正在缓冲 1080P 动态封面流 ({info.Count}/72)...");
-                await Task.Delay(100);
-            }
-        }
-
-        IsExportingVideo = true;
-        motionSession?.SetExportPaused(true);
-        try
-        {
-            onProgressStatus?.Invoke("正在生成实况照片静帧 (JPG)...");
-            var device = CanvasDevice.GetSharedDevice();
-            using var jpgTarget = new CanvasRenderTarget(device, jpgW, jpgH, 96f);
-            lock (_win2dExportLock)
-            {
-                using var stillMotionBmp = motionSession?.CreateExportLoopFrameBitmap(device, keyFrameSec, Math.Max(3, movDurationSec));
-                using var ds = jpgTarget.CreateDrawingSession();
-                ds.Clear(Colors.Black);
-                renderStillCallback(device, ds, keyFrameSec, Math.Max(3, movDurationSec), (ICanvasImage?)stillMotionBmp ?? staticCover);
-            }
-            using var jpgMs = new InMemoryRandomAccessStream();
-            await jpgTarget.SaveAsync(jpgMs, CanvasBitmapFileFormat.Jpeg, 0.96f);
-            jpgMs.Seek(0);
-            byte[] rawJpg = new byte[jpgMs.Size];
-            await jpgMs.ReadAsync(rawJpg.AsBuffer(), (uint)jpgMs.Size, InputStreamOptions.None);
-
-            await ExportPhaseLockedMp4Async(
-                movW, movH, movDurationSec, filePrefix,
-                staticCover, motionSession, renderVideoCallback,
-                onProgressStatus, explicitOutPath: tempMp4, skipMotionWaitAndPause: true);
-
-            onProgressStatus?.Invoke("正在封装安卓/苹果通用实况照片 (.jpg + .mov)...");
-            byte[] mp4Bytes = await File.ReadAllBytesAsync(tempMp4);
-            await Task.Run(() => LivePhotoPackager.WriteLivePhotoJpegWithUuid(rawJpg, jpgPath, contentUuid, mp4Bytes));
-
-            if (FfmpegMediaEngine.IsAvailable)
-            {
-                await FfmpegMediaEngine.RemuxMp4ToAppleLivePhotoMovAsync(tempMp4, movPath, contentUuid);
-            }
-            else
-            {
-                await Task.Run(() => LivePhotoPackager.ConvertMp4ToLivePhotoMov(tempMp4, movPath, contentUuid));
+                await motionSession.EnsureExportFramesReadyAsync(onProgressStatus).ConfigureAwait(false);
             }
 
-            var fiJpg = new FileInfo(jpgPath);
-            var fiMov = new FileInfo(movPath);
-            if (!fiJpg.Exists || fiJpg.Length < 8192 || !fiMov.Exists || fiMov.Length < 8192)
+            IsExportingVideo = true;
+            motionSession?.SetExportPaused(true);
+            CanvasDevice? exportDevice = null;
+            try
             {
-                throw new InvalidOperationException("实况照片输出校验失败（JPG 或 MOV 文件异常），请重试");
+                exportDevice = new CanvasDevice();
+                using var exportStaticCover = (staticCoverPx != null && staticW > 0 && staticH > 0)
+                    ? CanvasBitmap.CreateFromBytes(exportDevice, staticCoverPx, staticW, staticH, Windows.Graphics.DirectX.DirectXPixelFormat.B8G8R8A8UIntNormalized)
+                    : null;
+
+                onProgressStatus?.Invoke("正在生成实况照片静帧 (JPG)...");
+                using var jpgTarget = new CanvasRenderTarget(exportDevice, jpgW, jpgH, 96f);
+                lock (_win2dExportLock)
+                {
+                    using var stillMotionBmp = motionSession?.CreateExportLoopFrameBitmap(exportDevice, keyFrameSec, Math.Max(3, dur));
+                    using var ds = jpgTarget.CreateDrawingSession();
+                    ds.Clear(Colors.Black);
+                    renderStillCallback(exportDevice, ds, keyFrameSec, Math.Max(3, dur), (ICanvasImage?)stillMotionBmp ?? exportStaticCover);
+                }
+                using var jpgMs = new InMemoryRandomAccessStream();
+                await jpgTarget.SaveAsync(jpgMs, CanvasBitmapFileFormat.Jpeg, 0.96f);
+                jpgMs.Seek(0);
+                byte[] rawJpg = new byte[jpgMs.Size];
+                await jpgMs.ReadAsync(rawJpg.AsBuffer(), (uint)jpgMs.Size, InputStreamOptions.None);
+
+                await RenderAndEncodeMp4OnDeviceAsync(
+                    exportDevice, exportStaticCover, movW, movH, dur, tempMp4,
+                    motionSession, renderVideoCallback, onProgressStatus).ConfigureAwait(false);
+
+                onProgressStatus?.Invoke("正在封装安卓/苹果通用实况照片 (.jpg + .mov)...");
+                byte[] mp4Bytes = await File.ReadAllBytesAsync(tempMp4).ConfigureAwait(false);
+                LivePhotoPackager.WriteLivePhotoJpegWithUuid(rawJpg, jpgPath, contentUuid, mp4Bytes);
+
+                if (FfmpegMediaEngine.IsAvailable)
+                {
+                    await FfmpegMediaEngine.RemuxMp4ToAppleLivePhotoMovAsync(tempMp4, movPath, contentUuid).ConfigureAwait(false);
+                }
+                else
+                {
+                    LivePhotoPackager.ConvertMp4ToLivePhotoMov(tempMp4, movPath, contentUuid);
+                }
+
+                var fiJpg = new FileInfo(jpgPath);
+                var fiMov = new FileInfo(movPath);
+                if (!fiJpg.Exists || fiJpg.Length < 8192 || !fiMov.Exists || fiMov.Length < 8192)
+                {
+                    throw new InvalidOperationException("实况照片输出校验失败（JPG 或 MOV 文件异常），请重试");
+                }
+                return (jpgPath, movPath);
             }
-            return (jpgPath, movPath);
-        }
-        finally
-        {
-            motionSession?.SetExportPaused(false);
-            IsExportingVideo = false;
-            try { if (File.Exists(tempMp4)) File.Delete(tempMp4); } catch { }
-        }
+            finally
+            {
+                ReleaseDeviceResources(exportDevice);
+                exportDevice?.Dispose();
+                motionSession?.SetExportPaused(false);
+                IsExportingVideo = false;
+                try { if (File.Exists(tempMp4)) File.Delete(tempMp4); } catch { }
+            }
+        }).ConfigureAwait(false);
     }
 
     // =========================================================================
@@ -2359,13 +2603,15 @@ public static class ShareCardStudioEngine
         var rawLines = opt.LyricLines.Where(l => !string.IsNullOrWhiteSpace(l)).Select(l => l.Trim()).ToList();
         if (rawLines.Count == 0) rawLines.Add("在音乐流动的缝隙里，与此刻重逢");
 
-        float baseScale = opt.SizeIndex switch
-        {
-            0 => 0.035f,
-            2 => 0.052f,
-            3 => 0.062f,
-            _ => 0.043f,
-        };
+        float baseScale = opt.CustomFontScale > 0.05
+            ? (float)(0.043 * Math.Clamp(opt.CustomFontScale, 0.55, 2.2))
+            : opt.SizeIndex switch
+            {
+                0 => 0.035f,
+                2 => 0.052f,
+                3 => 0.062f,
+                _ => 0.043f,
+            };
         float fontPx = minS * baseScale;
         float minFontPx = Math.Max(11f, minS * 0.022f);
 
@@ -2374,6 +2620,8 @@ public static class ShareCardStudioEngine
             1 => CanvasHorizontalAlignment.Center,
             2 => CanvasHorizontalAlignment.Right,
             3 => CanvasHorizontalAlignment.Justified,
+            4 => CanvasHorizontalAlignment.Left,
+            5 => CanvasHorizontalAlignment.Left,
             _ => CanvasHorizontalAlignment.Left,
         };
 
@@ -2433,6 +2681,17 @@ public static class ShareCardStudioEngine
             foreach (var (tl, idx, lh) in built)
             {
                 float drawX = indexedLines ? (float)box.X + minS * 0.048f : (float)box.X;
+                if (opt.AlignIndex == 4 && idx % 2 == 1)
+                {
+                    // 缩进排: alternating poetic hanging indent
+                    drawX += Math.Min((float)box.Width * 0.14f, fontPx * 1.4f);
+                }
+                else if (opt.AlignIndex == 5)
+                {
+                    // 阶梯排: diagonal poetic stepped cascade
+                    float stepX = Math.Min((float)box.Width * 0.07f, fontPx * 0.85f);
+                    drawX += stepX * Math.Min(idx, 4);
+                }
                 Color lineCol;
                 if (opt.FxIndex == 6 && rawLines.Count > 1)
                 {
@@ -3057,12 +3316,13 @@ public static class ShareCardStudioEngine
             ds.FillRectangle(0, 0, outW, outH, velvet);
         }
 
+        var tileSet = EnsureGrainTiles(device);
         int slotIdx = (int)finish;
-        CanvasBitmap? tile = (slotIdx >= 0 && slotIdx < _surfaceTiles.Length) ? _surfaceTiles[slotIdx] : null;
-        CanvasBitmap? nrmTile = (slotIdx >= 0 && slotIdx < _surfaceNrmTiles.Length) ? _surfaceNrmTiles[slotIdx] : null;
-        if (tile == null && finish == ShareSurfaceFinish.LaserHologram) tile = _surfaceTiles[4];
-        if (tile == null && finish == ShareSurfaceFinish.VelvetMatte) tile = _surfaceTiles[1];
-        if (tile == null && animateHalide) tile = _surfaceTiles[2];
+        CanvasBitmap? tile = (slotIdx >= 0 && slotIdx < tileSet.SurfaceTiles.Length) ? tileSet.SurfaceTiles[slotIdx] : null;
+        CanvasBitmap? nrmTile = (slotIdx >= 0 && slotIdx < tileSet.SurfaceNrmTiles.Length) ? tileSet.SurfaceNrmTiles[slotIdx] : null;
+        if (tile == null && finish == ShareSurfaceFinish.LaserHologram) tile = tileSet.SurfaceTiles[4];
+        if (tile == null && finish == ShareSurfaceFinish.VelvetMatte) tile = tileSet.SurfaceTiles[1];
+        if (tile == null && animateHalide) tile = tileSet.SurfaceTiles[2];
         if (tile == null) return;
 
         float ox = 0f, oy = 0f;
@@ -3430,16 +3690,17 @@ public static class ShareCardStudioEngine
             row.Children.Add(new Microsoft.UI.Xaml.Controls.TextBlock
             {
                 Text = label,
-                FontSize = 11.5,
-                Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Color.FromArgb(228, 255, 255, 255)),
+                FontSize = 13.0,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.White),
                 VerticalAlignment = Microsoft.UI.Xaml.VerticalAlignment.Center,
             });
             var btn = new Microsoft.UI.Xaml.Controls.Button
             {
                 Content = choices[Math.Clamp(getter(), 0, choices.Length - 1)],
-                FontSize = 11,
+                FontSize = 12.5,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Padding = new Microsoft.UI.Xaml.Thickness(10, 4, 10, 4),
+                Padding = new Microsoft.UI.Xaml.Thickness(11, 5, 11, 5),
                 CornerRadius = new Microsoft.UI.Xaml.CornerRadius(12),
                 BorderThickness = new Microsoft.UI.Xaml.Thickness(0),
                 Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
@@ -3477,15 +3738,15 @@ public static class ShareCardStudioEngine
             hdr.Children.Add(new Microsoft.UI.Xaml.Controls.TextBlock
             {
                 Text = label,
-                FontSize = 11,
+                FontSize = 12.5,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Color.FromArgb(232, 255, 255, 255)),
+                Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.White),
                 VerticalAlignment = Microsoft.UI.Xaml.VerticalAlignment.Center,
             });
             var valText = new Microsoft.UI.Xaml.Controls.TextBlock
             {
                 Text = formatter(getter()),
-                FontSize = 11,
+                FontSize = 12.5,
                 FontWeight = Microsoft.UI.Text.FontWeights.Bold,
                 Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.White),
                 VerticalAlignment = Microsoft.UI.Xaml.VerticalAlignment.Center,

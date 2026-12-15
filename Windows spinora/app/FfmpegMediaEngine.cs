@@ -348,4 +348,121 @@ public static class FfmpegMediaEngine
             try { if (File.Exists(tmpMov)) File.Delete(tmpMov); } catch { }
         }
     }
+
+    /// <summary>
+    /// Directly decodes a local cached MP4 or remote HLS/MP4 motion cover stream into an in-memory BGRA frame ring
+    /// using bundled FFmpeg. Guarantees 100% real animated cover frames during export even if WinRT MediaPlayer
+    /// hasn't finished buffering in the preview dialog!
+    /// </summary>
+    public static async Task<(List<byte[]> Frames, int Width, int Height)> DecodeVideoFramesToBgraRingAsync(
+        string sourcePathOrUrl,
+        int targetSize = 720,
+        int targetFps = 24,
+        int maxFrames = 144,
+        CancellationToken ct = default)
+    {
+        var frames = new List<byte[]>(maxFrames);
+        string? ffmpeg = FindFfmpegPath();
+        if (string.IsNullOrEmpty(ffmpeg) || string.IsNullOrWhiteSpace(sourcePathOrUrl))
+            return (frames, 0, 0);
+
+        string inputArg = sourcePathOrUrl;
+        if (inputArg.StartsWith("file://", StringComparison.OrdinalIgnoreCase)
+            && Uri.TryCreate(inputArg, UriKind.Absolute, out var fileUri))
+        {
+            inputArg = fileUri.LocalPath;
+        }
+        else if (!File.Exists(inputArg))
+        {
+            if (!Uri.TryCreate(inputArg, UriKind.Absolute, out var netUri)
+                || (!string.Equals(netUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(netUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)))
+            {
+                return (frames, 0, 0);
+            }
+            inputArg = netUri.AbsoluteUri;
+        }
+
+        int sz = (Math.Clamp(targetSize, 256, 1080) + 1) & ~1;
+        int frameBytes = sz * sz * 4;
+
+        var psi = new ProcessStartInfo
+        {
+            FileName = ffmpeg,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        psi.ArgumentList.Add("-hide_banner");
+        psi.ArgumentList.Add("-loglevel");
+        psi.ArgumentList.Add("error");
+        if (!File.Exists(inputArg))
+        {
+            psi.ArgumentList.Add("-reconnect");
+            psi.ArgumentList.Add("1");
+            psi.ArgumentList.Add("-reconnect_streamed");
+            psi.ArgumentList.Add("1");
+            psi.ArgumentList.Add("-reconnect_delay_max");
+            psi.ArgumentList.Add("2");
+        }
+        psi.ArgumentList.Add("-i");
+        psi.ArgumentList.Add(inputArg);
+        psi.ArgumentList.Add("-an");
+        psi.ArgumentList.Add("-sn");
+        psi.ArgumentList.Add("-vf");
+        psi.ArgumentList.Add($"scale={sz}:{sz}:force_original_aspect_ratio=increase,crop={sz}:{sz},fps={targetFps}");
+        psi.ArgumentList.Add("-frames:v");
+        psi.ArgumentList.Add(maxFrames.ToString());
+        psi.ArgumentList.Add("-f");
+        psi.ArgumentList.Add("rawvideo");
+        psi.ArgumentList.Add("-pix_fmt");
+        psi.ArgumentList.Add("bgra");
+        psi.ArgumentList.Add("pipe:1");
+
+        using var proc = new Process { StartInfo = psi };
+        if (!proc.Start()) return (frames, 0, 0);
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(18));
+        var stderrTask = proc.StandardError.ReadToEndAsync(timeoutCts.Token);
+
+        try
+        {
+            var stdout = proc.StandardOutput.BaseStream;
+            while (frames.Count < maxFrames)
+            {
+                byte[] buf = new byte[frameBytes];
+                int readTotal = 0;
+                while (readTotal < frameBytes)
+                {
+                    int n = await stdout.ReadAsync(buf.AsMemory(readTotal, frameBytes - readTotal), timeoutCts.Token).ConfigureAwait(false);
+                    if (n <= 0) break;
+                    readTotal += n;
+                }
+                if (readTotal < frameBytes) break;
+
+                // Skip pure-black leading frames
+                int mid = ((sz / 2) * sz + (sz / 2)) * 4;
+                int q1 = ((sz / 4) * sz + (sz / 4)) * 4;
+                bool nonBlack = (buf[mid] + buf[mid + 1] + buf[mid + 2] > 14)
+                             || (buf[q1] + buf[q1 + 1] + buf[q1 + 2] > 14);
+                if (nonBlack || frames.Count > 0)
+                {
+                    frames.Add(buf);
+                }
+            }
+            try { await proc.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false); } catch { }
+        }
+        catch
+        {
+            try { proc.Kill(entireProcessTree: true); } catch { }
+        }
+        finally
+        {
+            try { _ = await stderrTask.ConfigureAwait(false); } catch { }
+        }
+
+        return frames.Count > 0 ? (frames, sz, sz) : (frames, 0, 0);
+    }
 }

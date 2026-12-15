@@ -21,6 +21,7 @@ struct CdDrawUniforms {
 @group(0) @binding(4) var radial_rainbow_tex: texture_2d<f32>;
 @group(0) @binding(5) var laser_engraving_tex: texture_2d<f32>;
 @group(0) @binding(6) var contact_shadow_tex: texture_2d<f32>;
+@group(0) @binding(7) var spine_inlay_tex: texture_2d<f32>;
 
 struct VertexInput {
     @location(0) position: vec3<f32>,
@@ -109,6 +110,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let rainbow_sample = textureSample(radial_rainbow_tex, tex_sampler, pulsed_uv);
     let engraving_sample = textureSample(laser_engraving_tex, tex_sampler, in.uv);
     let shadow_sample = textureSample(contact_shadow_tex, tex_sampler, in.uv);
+    let spine_sample = textureSample(spine_inlay_tex, tex_sampler, in.uv);
 
     // =========================================================================
     // Material 10: Backside Holographic Rainbow Diffraction Grating (CDDiffractionShader)
@@ -160,6 +162,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     } else if (mat_kind == 1) {
         // 1: Back Printed Inlay Card
         albedo = inlay_sample.rgb;
+        alpha = 1.0;
+    } else if (mat_kind == 12) {
+        // 12: Left Spine Printed Album Strip (dynamic color + album name)
+        albedo = spine_sample.rgb;
         alpha = 1.0;
     } else if (mat_kind == 2) {
         // 2: Spindle Hub Tooth Ring (album darkMuted tint)

@@ -9,6 +9,7 @@ using Microsoft.Graphics.Canvas.Geometry;
 using System;
 using System.IO;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Windows.Foundation;
 using Windows.UI;
@@ -45,67 +46,100 @@ public sealed class OpticalFxParams
 
 public static class PremiumVisualFxEngine
 {
-    private static CanvasDevice? _fxSpriteDevice;
-    private static CanvasBitmap? _sprSakura;
-    private static CanvasBitmap? _sprRose;
-    private static CanvasBitmap? _sprSnowflake;
-    private static CanvasBitmap? _sprGoldFoil;
-    private static CanvasBitmap? _sprBokehHex;
-    private static CanvasBitmap? _sprStarGlint;
-    private static CanvasBitmap? _sprButterflyGlow;
-    private static CanvasBitmap? _sprJellyfishGlow;
-    private static CanvasBitmap? _sprOrigamiCraneGlow;
-
-    private static void EnsureFxSprites(CanvasDevice device)
+    private sealed class FxSpriteSet : IDisposable
     {
-        if (_fxSpriteDevice == device && _sprSakura != null)
-            return;
+        public bool Loaded;
+        public CanvasBitmap? Sakura;
+        public CanvasBitmap? Rose;
+        public CanvasBitmap? Snowflake;
+        public CanvasBitmap? GoldFoil;
+        public CanvasBitmap? BokehHex;
+        public CanvasBitmap? StarGlint;
+        public CanvasBitmap? ButterflyGlow;
+        public CanvasBitmap? JellyfishGlow;
+        public CanvasBitmap? OrigamiCraneGlow;
 
-        _sprSakura?.Dispose(); _sprSakura = null;
-        _sprRose?.Dispose(); _sprRose = null;
-        _sprSnowflake?.Dispose(); _sprSnowflake = null;
-        _sprGoldFoil?.Dispose(); _sprGoldFoil = null;
-        _sprBokehHex?.Dispose(); _sprBokehHex = null;
-        _sprStarGlint?.Dispose(); _sprStarGlint = null;
-        _sprButterflyGlow?.Dispose(); _sprButterflyGlow = null;
-        _sprJellyfishGlow?.Dispose(); _sprJellyfishGlow = null;
-        _sprOrigamiCraneGlow?.Dispose(); _sprOrigamiCraneGlow = null;
-        _fxSpriteDevice = device;
-
-        string fxDir = Path.Combine(AppContext.BaseDirectory, "Assets", "Textures", "Fx");
-        if (!Directory.Exists(fxDir)) return;
-
-        try
+        public void Dispose()
         {
-            Task.Run(async () =>
-            {
-                async Task<CanvasBitmap?> Load(string file)
-                {
-                    string p = Path.Combine(fxDir, file);
-                    return File.Exists(p) ? await CanvasBitmap.LoadAsync(device, p) : null;
-                }
-                var t1 = Load("fx_sakura_petal.png");
-                var t2 = Load("fx_rose_petal.png");
-                var t3 = Load("fx_snowflake_crystal.png");
-                var t4 = Load("fx_gold_foil_flake.png");
-                var t5 = Load("fx_bokeh_hex.png");
-                var t6 = Load("fx_star_glint.png");
-                var t7 = Load("fx_butterfly_glow.png");
-                var t8 = Load("fx_jellyfish_glow.png");
-                var t9 = Load("fx_origami_crane_glow.png");
-                await Task.WhenAll(t1, t2, t3, t4, t5, t6, t7, t8, t9);
-                _sprSakura = t1.Result;
-                _sprRose = t2.Result;
-                _sprSnowflake = t3.Result;
-                _sprGoldFoil = t4.Result;
-                _sprBokehHex = t5.Result;
-                _sprStarGlint = t6.Result;
-                _sprButterflyGlow = t7.Result;
-                _sprJellyfishGlow = t8.Result;
-                _sprOrigamiCraneGlow = t9.Result;
-            }).GetAwaiter().GetResult();
+            Sakura?.Dispose(); Sakura = null;
+            Rose?.Dispose(); Rose = null;
+            Snowflake?.Dispose(); Snowflake = null;
+            GoldFoil?.Dispose(); GoldFoil = null;
+            BokehHex?.Dispose(); BokehHex = null;
+            StarGlint?.Dispose(); StarGlint = null;
+            ButterflyGlow?.Dispose(); ButterflyGlow = null;
+            JellyfishGlow?.Dispose(); JellyfishGlow = null;
+            OrigamiCraneGlow?.Dispose(); OrigamiCraneGlow = null;
+            Loaded = false;
         }
-        catch { }
+    }
+
+    private static readonly ConditionalWeakTable<CanvasDevice, FxSpriteSet> _deviceSprites = new();
+
+    public static void ReleaseDeviceResources(CanvasDevice? device)
+    {
+        if (device == null) return;
+        if (_deviceSprites.TryGetValue(device, out var set))
+        {
+            lock (set)
+            {
+                set.Dispose();
+            }
+            _deviceSprites.Remove(device);
+        }
+    }
+
+    private static FxSpriteSet EnsureFxSprites(CanvasDevice device)
+    {
+        var set = _deviceSprites.GetOrCreateValue(device);
+        if (set.Loaded) return set;
+
+        lock (set)
+        {
+            if (set.Loaded) return set;
+
+            string fxDir = Path.Combine(AppContext.BaseDirectory, "Assets", "Textures", "Fx");
+            if (!Directory.Exists(fxDir))
+            {
+                set.Loaded = true;
+                return set;
+            }
+
+            try
+            {
+                Task.Run(async () =>
+                {
+                    async Task<CanvasBitmap?> Load(string file)
+                    {
+                        string p = Path.Combine(fxDir, file);
+                        return File.Exists(p) ? await CanvasBitmap.LoadAsync(device, p) : null;
+                    }
+                    var t1 = Load("fx_sakura_petal.png");
+                    var t2 = Load("fx_rose_petal.png");
+                    var t3 = Load("fx_snowflake_crystal.png");
+                    var t4 = Load("fx_gold_foil_flake.png");
+                    var t5 = Load("fx_bokeh_hex.png");
+                    var t6 = Load("fx_star_glint.png");
+                    var t7 = Load("fx_butterfly_glow.png");
+                    var t8 = Load("fx_jellyfish_glow.png");
+                    var t9 = Load("fx_origami_crane_glow.png");
+                    await Task.WhenAll(t1, t2, t3, t4, t5, t6, t7, t8, t9);
+                    set.Sakura = t1.Result;
+                    set.Rose = t2.Result;
+                    set.Snowflake = t3.Result;
+                    set.GoldFoil = t4.Result;
+                    set.BokehHex = t5.Result;
+                    set.StarGlint = t6.Result;
+                    set.ButterflyGlow = t7.Result;
+                    set.JellyfishGlow = t8.Result;
+                    set.OrigamiCraneGlow = t9.Result;
+                }).GetAwaiter().GetResult();
+            }
+            catch { }
+
+            set.Loaded = true;
+            return set;
+        }
     }
 
     private static void DrawSpriteCentered(CanvasDrawingSession ds, CanvasBitmap bmp, float cx, float cy, float size, float opacity)
@@ -129,27 +163,27 @@ public static class PremiumVisualFxEngine
         ds.DrawImage(opFx);
     }
 
-    // 严格 5 字命名，无序号、直观好懂，共 18 种（含圣诞专属限时特效）
+    // 严格 3 字命名，简洁美观，共 18 种（含圣诞专属限时特效）
     public static readonly (string Label, string Sub)[] FxSpecs =
     {
-        ("原生静谧画", "无额外光效叠加，纯粹保留专辑画面与纸面肌理"),
-        ("星芒流星雨", "Bling 闪烁星芒、发光流星划过与星尘，自动避让歌词"),
-        ("呼吸星云光", "大小与饱和度各异的多层流体光团与呼吸微粒"),
-        ("微光彩虹环", "淡淡的折射微弱彩虹与发光彩虹光圈"),
-        ("浮动乐谱音", "防重合排布的多样景深乐谱音符与符头"),
-        ("落樱纷飞舞", "逼真 3D 翻滚花瓣，可选樱花瓣/玫瑰/山茶花/整朵"),
-        ("冬日初雪夜", "大散景雪团、六角冰晶与可爱雪人等冬季元素"),
-        ("盛夏萤火虫", "李萨如曲线游弋荧光、尾迹与多色呼吸辉光"),
-        ("玻璃雨滴落", "真实物理挂壁水珠、下滑水痕、折射暗影与涟漪"),
-        ("极光幕布舞", "真实垂直谐波极光流体，优先萦绕歌词氛围区"),
-        ("胶片暖漏光", "动态游走的 35mm 暖红/青橙/紫粉多方案漏光光晕"),
-        ("宽银幕耀斑", "高逼真电影水平拉丝耀斑与多重六角光圈鬼影"),
-        ("水波流动影", "逼真流动的多层折射水波焦散光网与光斑"),
-        ("碎金箔飘落", "3D 翻转碎金/玫瑰金/银箔与瞬时星点闪烁"),
-        ("午后百叶光", "真实斜射体积光柱、柔和百叶影与丁达尔微尘"),
-        ("都市霓虹灯", "纯正城市夜色六角/圆形彩色散景灯火与色散边环"),
-        ("幻光灵蝶舞", "发光线条轮廓的 3D 翻滚蝴蝶/纸飞机/水母/千纸鹤"),
-        ("圣诞冬夜礼", "【圣诞限定】发光圣诞树、金铃、拐杖糖与冬夜星尘"),
+        ("原生画", "无额外光效叠加，纯粹保留专辑画面与纸面肌理"),
+        ("流星雨", "Bling 闪烁星芒、发光流星划过与星尘，自动避让歌词"),
+        ("星云光", "大小与饱和度各异的多层流体光团与呼吸微粒"),
+        ("彩虹环", "淡淡的折射微弱彩虹与发光彩虹光圈"),
+        ("乐谱音", "防重合排布的多样景深乐谱音符与符头"),
+        ("落樱舞", "逼真 3D 翻滚花瓣，可选樱花瓣/玫瑰/山茶花/整朵"),
+        ("初雪夜", "大散景雪团、六角冰晶与可爱雪人等冬季元素"),
+        ("萤火虫", "李萨如曲线游弋荧光、尾迹与多色呼吸辉光"),
+        ("玻璃雨", "真实物理挂壁水珠、下滑水痕、折射暗影与涟漪"),
+        ("极光幕", "真实垂直谐波极光流体，优先萦绕歌词氛围区"),
+        ("胶片光", "动态游走的 35mm 暖红/青橙/紫粉多方案漏光光晕"),
+        ("宽耀斑", "高逼真电影水平拉丝耀斑与多重六角光圈鬼影"),
+        ("水波影", "逼真流动的多层折射水波焦散光网与光斑"),
+        ("碎金箔", "3D 翻转碎金/玫瑰金/银箔与瞬时星点闪烁"),
+        ("百叶光", "真实斜射体积光柱、柔和百叶影与丁达尔微尘"),
+        ("霓虹灯", "纯正城市夜色六角/圆形彩色散景灯火与色散边环"),
+        ("灵蝶舞", "发光线条轮廓的 3D 翻滚蝴蝶/纸飞机/水母/千纸鹤"),
+        ("圣诞夜", "【圣诞限定】发光圣诞树、金铃、拐杖糖与冬夜星尘"),
     };
 
     public static void RenderFx(
@@ -313,13 +347,14 @@ public static class PremiumVisualFxEngine
             float rot = (float)(Math.Sin(omega + i) * 0.10);
             var prevXf = ds.Transform;
             ds.Transform = Matrix3x2.CreateRotation(rot, center) * prevXf;
-            if (_sprStarGlint != null)
+            var sprStar = EnsureFxSprites(device).StarGlint;
+            if (sprStar != null)
             {
                 float sprSz = sz * (isHero ? 1.85f : 1.35f);
                 if (opt.ColorScheme > 0 || isLight)
-                    DrawTintedSpriteCentered(ds, _sprStarGlint, cx, cy, sprSz, starCol, pulse * op);
+                    DrawTintedSpriteCentered(ds, sprStar, cx, cy, sprSz, starCol, pulse * op);
                 else
-                    DrawSpriteCentered(ds, _sprStarGlint, cx, cy, sprSz, pulse * op);
+                    DrawSpriteCentered(ds, sprStar, cx, cy, sprSz, pulse * op);
             }
             else
             {
@@ -488,13 +523,14 @@ public static class PremiumVisualFxEngine
                 _ => (Color.FromArgb(a, 255, 245, 249), Color.FromArgb(a, 244, 150, 186)), // 樱花
             };
 
+            var petalSet = EnsureFxSprites(device);
             if (opt.Variant == 3) // Full 5-petal blossom
             {
                 for (int k = 0; k < 5; k++)
                 {
                     ds.Transform = Matrix3x2.CreateRotation(spin + k * MathF.PI * 0.4f) * Matrix3x2.CreateTranslation(x, y) * prevXf;
-                    if (_sprSakura != null)
-                        DrawSpriteCentered(ds, _sprSakura, 0f, -sz * 0.45f, sz * 0.72f, fade * op);
+                    if (petalSet.Sakura != null)
+                        DrawSpriteCentered(ds, petalSet.Sakura, 0f, -sz * 0.45f, sz * 0.72f, fade * op);
                     else
                     {
                         using var p5 = CreateSakuraPetalGeometry(device, sz * 0.78f);
@@ -506,7 +542,7 @@ public static class PremiumVisualFxEngine
             }
             else
             {
-                CanvasBitmap? petalSpr = opt.Variant == 1 ? _sprRose : _sprSakura;
+                CanvasBitmap? petalSpr = opt.Variant == 1 ? petalSet.Rose : petalSet.Sakura;
                 if (petalSpr != null)
                 {
                     float pAlpha = fade * (0.72f + z * 0.28f) * op;
@@ -573,12 +609,13 @@ public static class PremiumVisualFxEngine
             float fade = MathF.Sin(t * MathF.PI);
             var prevXf = ds.Transform;
             ds.Transform = Matrix3x2.CreateRotation((float)(omega * (i % 2 == 0 ? 1 : -1) + i), new Vector2(x, y)) * prevXf;
-            if (_sprSnowflake != null)
+            var sprSnow = EnsureFxSprites(device).Snowflake;
+            if (sprSnow != null)
             {
                 if (isLight)
-                    DrawTintedSpriteCentered(ds, _sprSnowflake, x, y, sz * 1.35f, snow, fade * 0.90f * op);
+                    DrawTintedSpriteCentered(ds, sprSnow, x, y, sz * 1.35f, snow, fade * 0.90f * op);
                 else
-                    DrawSpriteCentered(ds, _sprSnowflake, x, y, sz * 1.35f, fade * 0.92f * op);
+                    DrawSpriteCentered(ds, sprSnow, x, y, sz * 1.35f, fade * 0.92f * op);
             }
             else
             {
@@ -823,14 +860,15 @@ public static class PremiumVisualFxEngine
                 _ => (Color.FromArgb((byte)(fade * 250 * op), 255, 232, 152), Color.FromArgb((byte)(fade * 230 * op), 182, 134, 52)),  // 香槟金
             };
 
+            var foilSet = EnsureFxSprites(device);
             var prevXf = ds.Transform;
             ds.Transform = Matrix3x2.CreateScale(flip, 1.0f) * Matrix3x2.CreateRotation(spin) * Matrix3x2.CreateTranslation(x, y) * prevXf;
-            if (_sprGoldFoil != null)
+            if (foilSet.GoldFoil != null)
             {
                 if (opt.Variant == 0)
-                    DrawSpriteCentered(ds, _sprGoldFoil, 0f, 0f, sz * 1.25f, fade * 0.95f * op);
+                    DrawSpriteCentered(ds, foilSet.GoldFoil, 0f, 0f, sz * 1.25f, fade * 0.95f * op);
                 else
-                    DrawTintedSpriteCentered(ds, _sprGoldFoil, 0f, 0f, sz * 1.25f, fcHi, fade * 0.95f * op);
+                    DrawTintedSpriteCentered(ds, foilSet.GoldFoil, 0f, 0f, sz * 1.25f, fcHi, fade * 0.95f * op);
             }
             else
             {
@@ -842,8 +880,8 @@ public static class PremiumVisualFxEngine
 
             if (glint > 0.65f)
             {
-                if (_sprStarGlint != null)
-                    DrawSpriteCentered(ds, _sprStarGlint, x, y, sz * 2.1f, fade * glint * 0.85f * op);
+                if (foilSet.StarGlint != null)
+                    DrawSpriteCentered(ds, foilSet.StarGlint, x, y, sz * 2.1f, fade * glint * 0.85f * op);
                 else
                 {
                     using var star = CreateDiamondStarGeometry(device, new Vector2(x, y), sz * 1.8f, 1.2f, 0.1f);
@@ -954,11 +992,12 @@ public static class PremiumVisualFxEngine
                 Center = new Vector2(x, y), RadiusX = r, RadiusY = r
             };
 
-            if (i % 3 == 0 && _sprBokehHex != null)
+            var sprBokeh = EnsureFxSprites(device).BokehHex;
+            if (i % 3 == 0 && sprBokeh != null)
             {
                 var prevXf = ds.Transform;
                 ds.Transform = Matrix3x2.CreateRotation((float)omega * 0.12f + i, new Vector2(x, y)) * prevXf;
-                DrawTintedSpriteCentered(ds, _sprBokehHex, x, y, r * 1.18f, nc, pulse * 0.72f * op);
+                DrawTintedSpriteCentered(ds, sprBokeh, x, y, r * 1.18f, nc, pulse * 0.72f * op);
                 ds.Transform = prevXf;
             }
             else if (i % 3 == 0)
@@ -1035,11 +1074,12 @@ public static class PremiumVisualFxEngine
             }
             else if (opt.Variant == 2) // 发光水母 (优先使用 Nano Banana Pro 发光水母贴图)
             {
-                if (_sprJellyfishGlow != null)
+                var sprJelly = EnsureFxSprites(device).JellyfishGlow;
+                if (sprJelly != null)
                 {
                     var jellyXf = Matrix3x2.CreateScale(1.0f, 0.85f + 0.18f * flap, new Vector2(cx, cy)) * ds.Transform;
                     ds.Transform = jellyXf;
-                    DrawSpriteCentered(ds, _sprJellyfishGlow, cx, cy, sz * 1.45f, Math.Clamp(0.92f * op, 0.1f, 1f));
+                    DrawSpriteCentered(ds, sprJelly, cx, cy, sz * 1.45f, Math.Clamp(0.92f * op, 0.1f, 1f));
                 }
                 else
                 {
@@ -1054,11 +1094,12 @@ public static class PremiumVisualFxEngine
             }
             else if (opt.Variant == 3) // 发光千纸鹤 (优先使用 Nano Banana Pro 发光千纸鹤贴图)
             {
-                if (_sprOrigamiCraneGlow != null)
+                var sprCrane = EnsureFxSprites(device).OrigamiCraneGlow;
+                if (sprCrane != null)
                 {
                     var craneXf = Matrix3x2.CreateScale(1.0f, 0.76f + 0.28f * flap, new Vector2(cx, cy)) * ds.Transform;
                     ds.Transform = craneXf;
-                    DrawSpriteCentered(ds, _sprOrigamiCraneGlow, cx, cy, sz * 1.42f, Math.Clamp(0.92f * op, 0.1f, 1f));
+                    DrawSpriteCentered(ds, sprCrane, cx, cy, sz * 1.42f, Math.Clamp(0.92f * op, 0.1f, 1f));
                 }
                 else
                 {
@@ -1075,11 +1116,12 @@ public static class PremiumVisualFxEngine
             }
             else // 0: 发光蝴蝶轮廓 (优先使用 Nano Banana Pro 发光灵蝶贴图 + 3D 扇翅透视)
             {
-                if (_sprButterflyGlow != null)
+                var sprButterfly = EnsureFxSprites(device).ButterflyGlow;
+                if (sprButterfly != null)
                 {
                     var wingXf = Matrix3x2.CreateScale(0.62f + 0.42f * flap, 1.0f, new Vector2(cx, cy)) * ds.Transform;
                     ds.Transform = wingXf;
-                    DrawSpriteCentered(ds, _sprButterflyGlow, cx, cy, sz * 1.48f, Math.Clamp(0.94f * op, 0.1f, 1f));
+                    DrawSpriteCentered(ds, sprButterfly, cx, cy, sz * 1.48f, Math.Clamp(0.94f * op, 0.1f, 1f));
                 }
                 else
                 {

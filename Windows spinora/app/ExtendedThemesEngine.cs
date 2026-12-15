@@ -40,16 +40,17 @@ public static class ExtendedThemesEngine
             row.Children.Add(new Microsoft.UI.Xaml.Controls.TextBlock
             {
                 Text = label,
-                FontSize = 11.5,
-                Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Color.FromArgb(228, 255, 255, 255)),
+                FontSize = 13.0,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.White),
                 VerticalAlignment = Microsoft.UI.Xaml.VerticalAlignment.Center,
             });
             var btn = new Microsoft.UI.Xaml.Controls.Button
             {
                 Content = choices[Math.Clamp(getter(), 0, choices.Length - 1)],
-                FontSize = 11,
+                FontSize = 12.5,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Padding = new Microsoft.UI.Xaml.Thickness(10, 4, 10, 4),
+                Padding = new Microsoft.UI.Xaml.Thickness(11, 5, 11, 5),
                 CornerRadius = new Microsoft.UI.Xaml.CornerRadius(12),
                 BorderThickness = new Microsoft.UI.Xaml.Thickness(0),
                 Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),

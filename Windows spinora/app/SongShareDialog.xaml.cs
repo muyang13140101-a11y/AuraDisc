@@ -903,7 +903,7 @@ public sealed partial class SongShareDialog : ContentDialog
                 (dev, ds, t, loopDur, frameImg) =>
                 {
                     ICanvasImage? liveImg = _preferMotionStream ? frameImg : null;
-                    ShareCardStudioEngine.RenderSongCard(dev, ds, outW, outH, t, loopDur, exportCover, liveImg, opt, isPreview: false);
+                    ShareCardStudioEngine.RenderSongCard(dev, ds, outW, outH, t, loopDur, frameImg as CanvasBitmap, liveImg, opt, isPreview: false);
                 },
                 msg =>
                 {
@@ -990,12 +990,12 @@ public sealed partial class SongShareDialog : ContentDialog
                 (dev, ds, t, loopDur, frameImg) =>
                 {
                     ICanvasImage? liveImg = _preferMotionStream ? frameImg : null;
-                    ShareCardStudioEngine.RenderSongCard(dev, ds, outW, outH, t, loopDur, exportCover, liveImg, opt, isPreview: false);
+                    ShareCardStudioEngine.RenderSongCard(dev, ds, outW, outH, t, loopDur, frameImg as CanvasBitmap, liveImg, opt, isPreview: false);
                 },
                 (dev, ds, t, loopDur, frameImg) =>
                 {
                     ICanvasImage? liveImg = _preferMotionStream ? frameImg : null;
-                    ShareCardStudioEngine.RenderSongCard(dev, ds, outW, outH, t, loopDur, exportCover, liveImg, opt, isPreview: false);
+                    ShareCardStudioEngine.RenderSongCard(dev, ds, outW, outH, t, loopDur, frameImg as CanvasBitmap, liveImg, opt, isPreview: false);
                 },
                 msg =>
                 {

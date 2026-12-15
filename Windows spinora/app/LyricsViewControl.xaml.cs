@@ -233,6 +233,10 @@ public sealed partial class LyricsViewControl : UserControl
             btn.Resources["ButtonBorderBrushPointerOver"] = new SolidColorBrush(Colors.Transparent);
             btn.Resources["ButtonBorderBrushPressed"] = new SolidColorBrush(Colors.Transparent);
 
+            // CRITICAL: Enable Composition Translation on both Button & TextBlock so animations NEVER overwrite StackPanel's layout Visual.Offset!
+            ElementCompositionPreview.SetIsTranslationEnabled(btn, true);
+            ElementCompositionPreview.SetIsTranslationEnabled(tb, true);
+
             var slot = new LyricSlot
             {
                 Offset = offset,
@@ -892,7 +896,7 @@ public sealed partial class LyricsViewControl : UserControl
             var comp = textVisual.Compositor;
             int dist = Math.Abs(slot.Offset);
             int orderFromTop = slot.Offset + 4; // 0..8
-            float startY = stepDirection > 0 ? 26f : -26f;
+            float startY = stepDirection > 0 ? 24f : -24f;
 
             if (_scrollAnimMode == "snappy")
             {
@@ -902,23 +906,22 @@ public sealed partial class LyricsViewControl : UserControl
                 kf.Duration = TimeSpan.FromMilliseconds(140);
                 kf.InsertKeyFrame(0.0f, startY * 0.65f);
                 kf.InsertKeyFrame(1.0f, 0.0f, ease);
-                textVisual.StartAnimation("Offset.Y", kf);
+                textVisual.StartAnimation("Translation.Y", kf);
             }
             else if (_scrollAnimMode == "spring")
             {
-                // 苹果弹簧 (AMLL / Apple Music Staggered Spring Physics):
-                // Authentic mass-spring-damper with staggered delay per line relative to active center!
+                // 苹果弹簧 (AMLL / Apple Music Staggered Spring Physics)
                 var spring = comp.CreateSpringScalarAnimation();
                 spring.InitialValue = startY * (1.0f + dist * 0.08f);
                 spring.FinalValue = 0f;
                 spring.DampingRatio = 0.72f;
                 spring.Period = TimeSpan.FromMilliseconds(118);
                 spring.DelayTime = TimeSpan.FromMilliseconds(dist * 26);
-                textVisual.StartAnimation("Offset.Y", spring);
+                textVisual.StartAnimation("Translation.Y", spring);
             }
             else if (_scrollAnimMode == "wave")
             {
-                // 涟漪波浪: AMLL ripple wave with staggered vertical crest + subtle horizontal wave sway
+                // 涟漪波浪: AMLL ripple wave with staggered vertical crest + subtle horizontal sway
                 var ease = comp.CreateCubicBezierEasingFunction(new Vector2(0.20f, 1.0f), new Vector2(0.32f, 1.0f));
                 var kfY = comp.CreateScalarKeyFrameAnimation();
                 kfY.Duration = TimeSpan.FromMilliseconds(460);
@@ -926,7 +929,7 @@ public sealed partial class LyricsViewControl : UserControl
                 kfY.InsertKeyFrame(0.0f, startY * 1.25f);
                 kfY.InsertKeyFrame(0.62f, -startY * 0.14f, ease);
                 kfY.InsertKeyFrame(1.0f, 0.0f, ease);
-                textVisual.StartAnimation("Offset.Y", kfY);
+                textVisual.StartAnimation("Translation.Y", kfY);
 
                 var kfX = comp.CreateScalarKeyFrameAnimation();
                 kfX.Duration = TimeSpan.FromMilliseconds(460);
@@ -935,7 +938,7 @@ public sealed partial class LyricsViewControl : UserControl
                 kfX.InsertKeyFrame(0.0f, sway);
                 kfX.InsertKeyFrame(0.55f, -sway * 0.35f, ease);
                 kfX.InsertKeyFrame(1.0f, 0.0f, ease);
-                textVisual.StartAnimation("Offset.X", kfX);
+                textVisual.StartAnimation("Translation.X", kfX);
             }
             else if (_scrollAnimMode == "cascade")
             {
@@ -947,7 +950,7 @@ public sealed partial class LyricsViewControl : UserControl
                 spring.Period = TimeSpan.FromMilliseconds(130);
                 int cascadeIdx = stepDirection > 0 ? orderFromTop : (8 - orderFromTop);
                 spring.DelayTime = TimeSpan.FromMilliseconds(cascadeIdx * 32);
-                textVisual.StartAnimation("Offset.Y", spring);
+                textVisual.StartAnimation("Translation.Y", spring);
             }
             else if (_scrollAnimMode == "float")
             {
@@ -958,7 +961,7 @@ public sealed partial class LyricsViewControl : UserControl
                 spring.DampingRatio = 0.88f;
                 spring.Period = TimeSpan.FromMilliseconds(185);
                 spring.DelayTime = TimeSpan.FromMilliseconds(dist * 22);
-                textVisual.StartAnimation("Offset.Y", spring);
+                textVisual.StartAnimation("Translation.Y", spring);
             }
             else // "silk" (丝绸缓动: Apple Music critically-damped silk glide)
             {
@@ -968,7 +971,7 @@ public sealed partial class LyricsViewControl : UserControl
                 kf.DelayTime = TimeSpan.FromMilliseconds(dist * 16);
                 kf.InsertKeyFrame(0.0f, startY * 1.1f);
                 kf.InsertKeyFrame(1.0f, 0.0f, ease);
-                textVisual.StartAnimation("Offset.Y", kf);
+                textVisual.StartAnimation("Translation.Y", kf);
             }
         }
         catch { }
@@ -1098,7 +1101,7 @@ public sealed partial class LyricsViewControl : UserControl
         {
             visual.Scale = new Vector3(targetScale, targetScale, 1.0f);
             visual.Opacity = targetOpacity;
-            visual.Offset = new Vector3(0f, 0f, 0f);
+            visual.Properties.InsertVector3("Translation", Vector3.Zero);
             return;
         }
 
@@ -1121,7 +1124,7 @@ public sealed partial class LyricsViewControl : UserControl
             liftAnim.FinalValue = 0.0f;
             liftAnim.DampingRatio = 0.72f;
             liftAnim.Period = TimeSpan.FromMilliseconds(115);
-            visual.StartAnimation("Offset.Y", liftAnim);
+            visual.StartAnimation("Translation.Y", liftAnim);
         }
         else if (dist == 0 && _activeAnimMode == "pulse" && hasText)
         {
@@ -1152,16 +1155,16 @@ public sealed partial class LyricsViewControl : UserControl
 
         if (dist == 0 && _activeAnimMode == "sweep" && hasText)
         {
-            // 流光扫入: horizontal light-beam glide-in with crisp settle
+            // 流光扫入: horizontal light-beam glide-in with crisp settle (using Translation.X!)
             var sweepSlide = compositor.CreateScalarKeyFrameAnimation();
             sweepSlide.Duration = TimeSpan.FromMilliseconds(420);
             sweepSlide.InsertKeyFrame(0.0f, -20.0f);
             sweepSlide.InsertKeyFrame(1.0f, 0.0f, smoothEase);
-            visual.StartAnimation("Offset.X", sweepSlide);
+            visual.StartAnimation("Translation.X", sweepSlide);
         }
         else if (dist == 0)
         {
-            visual.Offset = new Vector3(0f, visual.Offset.Y, 0f);
+            visual.Properties.InsertVector3("Translation", Vector3.Zero);
         }
 
         var opacityAnim = compositor.CreateScalarKeyFrameAnimation();

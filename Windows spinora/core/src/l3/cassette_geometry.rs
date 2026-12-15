@@ -16,6 +16,8 @@ pub const CASSETTE_HEIGHT_UNITS: f32 = 63.8 * MM;
 pub const REEL_LEFT_PACK_RADIUS_MM: f32 = 17.50;
 pub const REEL_RIGHT_PACK_RADIUS_MM: f32 = 13.90;
 pub const GUIDE_ROLLER_RADIUS_MM: f32 = 3.30;
+pub const SIDE_IDLER_RADIUS_MM: f32 = 4.40;
+pub const CENTER_IDLER_RADIUS_MM: f32 = 3.70;
 
 /// IEC 60094-1 Reel Hub Centers: 42.5 mm center-to-center spacing (±21.25 mm), +2.20 mm Y center.
 pub const CASSETTE_LEFT_REEL: Vec3 = Vec3::new(-21.25 * MM, 2.20 * MM, 0.0);
@@ -26,6 +28,11 @@ pub const CASSETTE_RIGHT_REEL: Vec3 = Vec3::new(21.25 * MM, 2.20 * MM, 0.0);
 /// cleanly `2.5+ mm` BELOW all alignment-pin sleeves (`y = -24.20 mm`) and capstan sleeves (`y = -24.20 mm`)!
 pub const CASSETTE_LEFT_ROLLER: Vec3 = Vec3::new(-41.60 * MM, -24.80 * MM, 0.0);
 pub const CASSETTE_RIGHT_ROLLER: Vec3 = Vec3::new(41.60 * MM, -24.80 * MM, 0.0);
+
+/// Internal Secondary Idler Gears (meshed between reels, guide rollers & center tensioner)
+pub const CASSETTE_LEFT_IDLER: Vec3 = Vec3::new(-35.20 * MM, -14.20 * MM, 0.0);
+pub const CASSETTE_RIGHT_IDLER: Vec3 = Vec3::new(35.20 * MM, -14.20 * MM, 0.0);
+pub const CASSETTE_CENTER_IDLER: Vec3 = Vec3::new(0.0 * MM, -11.80 * MM, 0.0);
 
 /// Physically Rigorous, Collision-Free 1:1 Colored-Transparent Compact Cassette:
 /// - **Zero Interpenetration Anywhere**:
@@ -52,14 +59,16 @@ pub struct CassetteMeshes {
     /// Mathematically collision-free `3.81 mm` ferric-cobalt magnetic tape ribbon
     pub tape_ribbon_path: MeshData,
 
-    /// Rear colored-transparent crystal shell + rear bottom bridge tabs & trapezoid
+    /// Rear opaque anodized metallic shell half
     pub shell_rear_crystal: MeshData,
-    /// Front colored-transparent crystal shell + front bottom bridge tabs & trapezoid (glides on open!)
+    /// Front opaque anodized metallic shell half with dual hollow reel windows & bottom counter grille (glides on open!)
     pub shell_front_crystal: MeshData,
+    /// Blue structural accents on front shell (reel hub bezels, capstan collars & bottom counter grille bars)
+    pub blue_accents: MeshData,
 
-    /// Side-A (`+Z`) Uncropped 1:1 Square Live Album Cover (`23.2 x 23.2 mm` tucked inside at `z = +3.85 mm`)
+    /// Side-A (`+Z`) Twin Front Cover Art Panels with true circular hollow gear windows (`R = 11.8 mm`)
     pub cover_square_front: MeshData,
-    /// Side-B (`-Z`) Ultra-HD SDF-Masked Center-Cropped Rectangular Cover (`90.0 x 46.0 mm` tucked inside at `z = -3.85 mm`)
+    /// Side-B (`-Z`) Expanded Ultra-HD SDF-Masked Center-Cropped Cover (`95.6 x 59.6 mm`)
     pub back_masked_cover: MeshData,
 
     /// Spinning 3-Spoke Open-Reel Anodized Metallic Flanges (`Ø 35.8 mm`, inner clearance `±2.00 mm` around `±1.905 mm` tape!)
@@ -74,6 +83,10 @@ pub struct CassetteMeshes {
     pub tape_pack_right: MeshData,
     /// Spinning Smooth-Barrel Flanged POM Corner Guide Roller (`R_barrel = 3.30 mm`, local `(0,0,0)`)
     pub guide_roller: MeshData,
+    /// Spinning Side Idler Gear (`R = 4.40 mm`, 14 machined teeth)
+    pub idler_gear_side: MeshData,
+    /// Spinning Central Tension Idler Gear (`R = 3.70 mm`, 12 machined teeth)
+    pub idler_gear_center: MeshData,
 }
 
 fn empty_mesh() -> MeshData {
@@ -548,7 +561,7 @@ fn build_tape_ribbon(pts: &[(f32, f32)], z_half_width: f32) -> MeshData {
     m
 }
 
-/// Builds a flat untinted card quad `[x0..x1] x [y0..y1]` tucked INSIDE the shell at `z`.
+/// Builds a flat untinted card quad `[x0..x1] x [y0..y1]` at `z`.
 fn build_art_quad(x0: f32, y0: f32, x1: f32, y1: f32, z: f32, nz: f32) -> MeshData {
     let mut m = empty_mesh();
     let n = Vec3::new(0.0, 0.0, nz);
@@ -564,6 +577,109 @@ fn build_art_quad(x0: f32, y0: f32, x1: f32, y1: f32, z: f32, nz: f32) -> MeshDa
     m
 }
 
+/// Builds a front-facing (`+Z`) rectangular cover-art panel `[x0..x1] x [y0..y1]` with a **TRUE CIRCULAR HOLLOW CUTOUT**
+/// of radius `hole_r` centered at `(cx, cy)`, mapping UVs cleanly from global cover bounds `[gx0..gx1] x [gy0..gy1]`.
+#[allow(clippy::too_many_arguments)]
+fn build_art_rect_with_round_hole(
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    cx: f32,
+    cy: f32,
+    hole_r: f32,
+    z: f32,
+    gx0: f32,
+    gx1: f32,
+    gy0: f32,
+    gy1: f32,
+    seg_per_side: usize,
+) -> MeshData {
+    let mut m = empty_mesh();
+    let st = seg_per_side.max(10);
+    let total = st * 4;
+    let gw = (gx1 - gx0).max(1e-5);
+    let gh = (gy1 - gy0).max(1e-5);
+    // Aspect-correct center crop on a 1:1 album cover texture
+    let aspect_hw = (gh / gw).min(1.0);
+    let map_uv = |px: f32, py: f32| -> [f32; 2] {
+        let u = ((px - gx0) / gw).clamp(0.0, 1.0);
+        let v_norm = ((gy1 - py) / gh).clamp(0.0, 1.0);
+        let v = 0.5 + (v_norm - 0.5) * aspect_hw;
+        [u, v]
+    };
+
+    let mut outer_pts = Vec::with_capacity(total + 1);
+    let mut inner_pts = Vec::with_capacity(total + 1);
+    for i in 0..=total {
+        let side = (i / st).min(3);
+        let frac = if i == total { 0.0 } else { (i % st) as f32 / st as f32 };
+        let (ox, oy) = if i == total {
+            (x1, y0)
+        } else {
+            match side {
+                0 => (x1, y0 + (y1 - y0) * frac),
+                1 => (x1 - (x1 - x0) * frac, y1),
+                2 => (x0, y1 - (y1 - y0) * frac),
+                _ => (x0 + (x1 - x0) * frac, y0),
+            }
+        };
+        let ang = (oy - cy).atan2(ox - cx);
+        let ix = cx + ang.cos() * hole_r;
+        let iy = cy + ang.sin() * hole_r;
+        outer_pts.push(Vec2::new(ox, oy));
+        inner_pts.push(Vec2::new(ix, iy));
+    }
+
+    let n = Vec3::Z;
+    for i in 0..total {
+        let i0 = inner_pts[i];
+        let i1 = inner_pts[i + 1];
+        let o1 = outer_pts[i + 1];
+        let o0 = outer_pts[i];
+        push_quad_checked(
+            &mut m.vertices,
+            &mut m.indices,
+            Vec3::new(i0.x, i0.y, z),
+            Vec3::new(i1.x, i1.y, z),
+            Vec3::new(o1.x, o1.y, z),
+            Vec3::new(o0.x, o0.y, z),
+            n,
+            n,
+            n,
+            n,
+            map_uv(i0.x, i0.y),
+            map_uv(i1.x, i1.y),
+            map_uv(o1.x, o1.y),
+            map_uv(o0.x, o0.y),
+        );
+    }
+    m
+}
+
+/// Builds a precision machined toothed metallic idler gear centered at `(0,0,0)`.
+fn build_toothed_gear(pitch_r: f32, bore_r: f32, thickness: f32, teeth: u16) -> MeshData {
+    let mut m = empty_mesh();
+    let root_r = pitch_r * 0.86;
+    let tip_r = pitch_r * 1.08;
+    // Main gear body + raised hub boss
+    append_mesh(&mut m, &build_xy_disc(bore_r, root_r, thickness, 36), Mat4::IDENTITY);
+    append_mesh(&mut m, &build_xy_disc(bore_r, bore_r * 1.65, thickness * 1.25, 24), Mat4::IDENTITY);
+
+    let tooth_h = tip_r - root_r + 0.15 * MM;
+    let tooth_w = (TAU * pitch_r / (teeth as f32 * 2.25)).max(0.35 * MM);
+    let tooth_mesh = build_chamfer_box(tooth_w, tooth_h, thickness * 0.92, 0.08 * MM);
+    let r_mid = (root_r + tip_r) * 0.5;
+    for k in 0..teeth {
+        let ang = (k as f32 / teeth as f32) * TAU;
+        let (sa, ca) = ang.sin_cos();
+        let xf = Mat4::from_translation(Vec3::new(ca * r_mid, sa * r_mid, 0.0))
+            * Mat4::from_rotation_z(ang - FRAC_PI_2);
+        append_mesh(&mut m, &tooth_mesh, xf);
+    }
+    m
+}
+
 /// Analytical outward normal angle `phi` of the exact external common tangent between circle `(c1, r1)` and `(c2, r2)`.
 /// Guarantees the straight tape segment leaves `c1` at exact tangent `c1 + r1*(cos phi, sin phi)` and arrives at `c2`
 /// at exact tangent `c2 + r2*(cos phi, sin phi)` with ZERO secant interpenetration!
@@ -575,8 +691,10 @@ fn circle_outer_tangent_angle(c1: Vec2, r1: f32, c2: Vec2, r2: f32, sign: f32) -
     alpha + sign * cos_beta.acos()
 }
 
-/// Builds a **100% Flush, Protrusion-Free Colored-Transparent Shell Half** (`is_front = true` -> `+Z`, `false` -> `-Z`)
-/// with open central tape channel (`|z| > 2.35 mm` on bottom bridges so the `±1.905 mm` tape NEVER hits any solid bridge!).
+/// Builds an **Opaque Anodized Metallic Shell Half** (`is_front = true` -> `+Z`, `false` -> `-Z`)
+/// - Front (`+Z`): Solid anodized metallic faceplate with **two circular hollow gear windows** (`R = 11.8 mm`)
+///   so you can see the spinning reel hubs, splines & metallic flanges turning inside, plus a recessed bottom counter window.
+/// - Rear (`-Z`): Clean flush solid metallic backing plate supporting the expanded `95.6 x 59.6 mm` back album cover!
 fn build_flush_crystal_shell_half(is_front: bool) -> MeshData {
     let mut m = empty_mesh();
     let sign = if is_front { 1.0f32 } else { -1.0f32 };
@@ -585,101 +703,82 @@ fn build_flush_crystal_shell_half(is_front: bool) -> MeshData {
     let z_mid = sign * 2.25 * MM;
 
     if is_front {
-        // 1. Upper Crystal Band (`y ∈ [+13.8..+31.9]`)
+        // 1. Upper Metallic Band (`y ∈ [+22.6..+31.9]`)
         append_mesh(
             &mut m,
-            &build_chamfer_box(100.4 * MM, 18.1 * MM, wall, 0.25 * MM),
-            Mat4::from_translation(Vec3::new(0.0, 22.85 * MM, z_face)),
+            &build_chamfer_box(100.4 * MM, 9.3 * MM, wall, 0.25 * MM),
+            Mat4::from_translation(Vec3::new(0.0, 27.25 * MM, z_face)),
         );
-        // 2. Left & Right Colored-Transparent Reel Windows (`y ∈ [-18.0..+13.8]`, true `R = 5.6 mm` open hub bore!)
+        // 2. Left & Right Metallic Faceplates (`y ∈ [-18.0..+22.6]`, TRUE `R = 11.8 mm` circular hollow gear windows!)
         append_mesh(
             &mut m,
-            &build_rect_with_round_hole(-50.2 * MM, -18.0 * MM, -11.6 * MM, 13.8 * MM, -21.25 * MM, 2.20 * MM, 5.6 * MM, wall, 12),
+            &build_rect_with_round_hole(-50.2 * MM, -18.0 * MM, 0.0 * MM, 22.6 * MM, -21.25 * MM, 2.20 * MM, 11.8 * MM, wall, 14),
             Mat4::from_translation(Vec3::new(0.0, 0.0, z_face)),
         );
         append_mesh(
             &mut m,
-            &build_rect_with_round_hole(11.6 * MM, -18.0 * MM, 50.2 * MM, 13.8 * MM, 21.25 * MM, 2.20 * MM, 5.6 * MM, wall, 12),
+            &build_rect_with_round_hole(0.0 * MM, -18.0 * MM, 50.2 * MM, 22.6 * MM, 21.25 * MM, 2.20 * MM, 11.8 * MM, wall, 14),
             Mat4::from_translation(Vec3::new(0.0, 0.0, z_face)),
         );
-        // 3. Center crystal strip between square cover bottom (`-9.4`) and trapezoid top (`-18.0`)
-        append_mesh(
-            &mut m,
-            &build_chamfer_box(23.2 * MM, 8.6 * MM, wall, 0.20 * MM),
-            Mat4::from_translation(Vec3::new(0.0, -13.7 * MM, z_face)),
-        );
-    } else {
-        // Rear (`-Z`) Flush Crystal Frame around the `90.0 x 46.0 mm` (`x ∈ [-45..+45], y ∈ [-16.5..+29.5]`)
-        // SDF-Masked Ultra-HD Center-Cropped Cover!
-        append_mesh(
-            &mut m,
-            &build_chamfer_box(100.4 * MM, 2.4 * MM, wall, 0.18 * MM),
-            Mat4::from_translation(Vec3::new(0.0, 30.7 * MM, z_face)),
-        );
-        append_mesh(
-            &mut m,
-            &build_chamfer_box(90.0 * MM, 1.5 * MM, wall, 0.16 * MM),
-            Mat4::from_translation(Vec3::new(0.0, -17.25 * MM, z_face)),
-        );
+
+        // Lower Left & Right Corner Metallic Panels (`|x| ∈ [34.0..50.2], y ∈ [-31.9..-18.0]`) with Alignment Pin Bores (`±37.8, -24.2`)!
         for &sx in &[-1.0f32, 1.0f32] {
             append_mesh(
                 &mut m,
-                &build_chamfer_box(5.2 * MM, 47.5 * MM, wall, 0.20 * MM),
-                Mat4::from_translation(Vec3::new(sx * 47.6 * MM, 5.75 * MM, z_face)),
+                &build_rect_with_round_hole(
+                    if sx < 0.0 { -50.2 * MM } else { 34.0 * MM },
+                    -31.9 * MM,
+                    if sx < 0.0 { -34.0 * MM } else { 50.2 * MM },
+                    -18.0 * MM,
+                    sx * 37.80 * MM,
+                    -24.20 * MM,
+                    1.60 * MM,
+                    wall,
+                    8,
+                ),
+                Mat4::from_translation(Vec3::new(0.0, 0.0, z_face)),
             );
         }
-        // Inner rear crystal wall (`z = -3.45 mm`): visible from `+Z` front so the cassette has a complete
-        // colored-transparent rear wall, while depth-occluded from `-Z` back by `back_masked_cover` (`z = -3.85 mm`)
-        // so the center-cropped HD cover stays 100% untinted!
-        append_mesh(
-            &mut m,
-            &build_chamfer_box(90.4 * MM, 46.4 * MM, 0.36 * MM, 0.10 * MM),
-            Mat4::from_translation(Vec3::new(0.0, 6.50 * MM, -3.45 * MM)),
-        );
-    }
 
-    // Lower Left & Right Corner Crystal Panels (`|x| ∈ [34.0..50.2], y ∈ [-31.9..-18.0]`) with true Alignment Pin Bores (`±37.8, -24.2`)!
-    for &sx in &[-1.0f32, 1.0f32] {
+        // Symmetrical Metallic Bottom Trapezoid (`x ∈ [-34.0..+34.0], y ∈ [-31.9..-18.0]`) with Capstan Bores (`±23.8, -24.2`)
+        // and a recessed central counter window opening (`x ∈ [-15.2..+15.2], y ∈ [-24.8..-19.4]`)!
+        let t_wall = 1.15 * MM;
+        let z_trap = sign * (5.50 * MM - t_wall * 0.5);
         append_mesh(
             &mut m,
-            &build_rect_with_round_hole(
-                if sx < 0.0 { -50.2 * MM } else { 34.0 * MM },
-                -31.9 * MM,
-                if sx < 0.0 { -34.0 * MM } else { 50.2 * MM },
-                -18.0 * MM,
-                sx * 37.80 * MM,
-                -24.20 * MM,
-                1.60 * MM,
-                wall,
-                8,
-            ),
+            &build_rect_with_round_hole(-34.0 * MM, -31.9 * MM, -15.2 * MM, -18.0 * MM, -23.80 * MM, -24.20 * MM, 1.70 * MM, t_wall, 8),
+            Mat4::from_translation(Vec3::new(0.0, 0.0, z_trap)),
+        );
+        append_mesh(
+            &mut m,
+            &build_rect_with_round_hole(15.2 * MM, -31.9 * MM, 34.0 * MM, -18.0 * MM, 23.80 * MM, -24.20 * MM, 1.70 * MM, t_wall, 8),
+            Mat4::from_translation(Vec3::new(0.0, 0.0, z_trap)),
+        );
+        // Top & bottom metallic bridges around the central counter window
+        append_mesh(
+            &mut m,
+            &build_chamfer_box(30.4 * MM, 1.6 * MM, t_wall, 0.18 * MM),
+            Mat4::from_translation(Vec3::new(0.0, -18.8 * MM, z_trap)),
+        );
+        append_mesh(
+            &mut m,
+            &build_chamfer_box(30.4 * MM, 6.2 * MM, t_wall, 0.20 * MM),
+            Mat4::from_translation(Vec3::new(0.0, -28.0 * MM, z_trap)),
+        );
+        append_mesh(
+            &mut m,
+            &build_chamfer_box(68.0 * MM, 1.0 * MM, 1.10 * MM, 0.20 * MM),
+            Mat4::from_translation(Vec3::new(0.0, -18.0 * MM, sign * 4.92 * MM)),
+        );
+    } else {
+        // Rear (`-Z`) Clean Solid Opaque Metallic Backing Plate (`100.4 x 63.8 mm`)
+        // Supports the expanded `95.6 x 59.6 mm` back album cover flush with a sleek metallic bezel!
+        append_mesh(
+            &mut m,
+            &build_chamfer_box(100.4 * MM, 63.8 * MM, wall, 0.28 * MM),
             Mat4::from_translation(Vec3::new(0.0, 0.0, z_face)),
         );
     }
-
-    // Symmetrical Colored-Transparent Bottom Trapezoid (`x ∈ [-34.0..+34.0], y ∈ [-31.9..-18.0]`) with real Capstan Bores (`±23.8, -24.2`)!
-    let t_wall = 1.15 * MM;
-    let z_trap = sign * (5.50 * MM - t_wall * 0.5);
-    append_mesh(
-        &mut m,
-        &build_rect_with_round_hole(-34.0 * MM, -31.9 * MM, -10.0 * MM, -18.0 * MM, -23.80 * MM, -24.20 * MM, 1.70 * MM, t_wall, 8),
-        Mat4::from_translation(Vec3::new(0.0, 0.0, z_trap)),
-    );
-    append_mesh(
-        &mut m,
-        &build_rect_with_round_hole(10.0 * MM, -31.9 * MM, 34.0 * MM, -18.0 * MM, 23.80 * MM, -24.20 * MM, 1.70 * MM, t_wall, 8),
-        Mat4::from_translation(Vec3::new(0.0, 0.0, z_trap)),
-    );
-    append_mesh(
-        &mut m,
-        &build_chamfer_box(20.0 * MM, 12.2 * MM, t_wall, 0.22 * MM),
-        Mat4::from_translation(Vec3::new(0.0, -24.1 * MM, z_trap)),
-    );
-    append_mesh(
-        &mut m,
-        &build_chamfer_box(68.0 * MM, 1.0 * MM, 1.10 * MM, 0.20 * MM),
-        Mat4::from_translation(Vec3::new(0.0, -18.0 * MM, sign * 4.92 * MM)),
-    );
 
     // 4 Outer-Wall-Only Bottom Chamber Bridge Tabs (`|z| ∈ [2.35..4.45 mm]` — leaving `z ∈ [-2.35..+2.35 mm]` WIDE OPEN for the `±1.905 mm` tape!)
     for &px in &[-31.6 * MM, -10.6 * MM, 10.6 * MM, 31.6 * MM] {
@@ -883,6 +982,12 @@ pub fn build_complete_cassette() -> CassetteMeshes {
         append_mesh(&mut copper_brass, &build_xy_disc(1.08 * MM, 1.72 * MM, 3.9 * MM, 20), Mat4::from_translation(roller_c));
     }
 
+    // Chrome axles & brass bushings for the 3 internal idler gears
+    for &idler_c in &[CASSETTE_LEFT_IDLER, CASSETTE_RIGHT_IDLER, CASSETTE_CENTER_IDLER] {
+        append_mesh(&mut internal_pins_chrome, &build_xy_disc(0.0, 0.95 * MM, 6.4 * MM, 16), Mat4::from_translation(idler_c));
+        append_mesh(&mut copper_brass, &build_xy_disc(0.95 * MM, 1.50 * MM, 3.8 * MM, 18), Mat4::from_translation(idler_c));
+    }
+
     // 4 Smooth Cylindrical Tape-Guide Pins (`R = 0.80 mm`): tape wraps around their OUTER `-Y` bottom faces!
     let pin_outer_l = Vec2::new(-34.00, -28.25);
     let pin_inner_l = Vec2::new(-14.60, -28.95);
@@ -968,37 +1073,115 @@ pub fn build_complete_cassette() -> CassetteMeshes {
     let tape_ribbon_path = build_tape_ribbon(&ribbon_pts, 1.905 * MM);
 
     // =========================================================================
-    // 4. FLUSH SHELLS, SIDE-A 1:1 COVER & SIDE-B ULTRA-HD MASKED CENTER-CROP COVER
+    // 4. OPAQUE METALLIC SHELLS, TWIN FRONT COVER PANELS, BLUE ACCENTS & EXPANDED BACK COVER
     // =========================================================================
     let shell_front_crystal = build_flush_crystal_shell_half(true);
     let shell_rear_crystal = build_flush_crystal_shell_half(false);
 
-    // Side-A (`+Z`) Uncropped 1:1 Square Cover (`23.2 x 23.2 mm`) tucked INSIDE at `z = +3.85 mm`
-    let cover_square_front = build_art_quad(-11.6 * MM, -9.4 * MM, 11.6 * MM, 13.8 * MM, 3.85 * MM, 1.0);
+    // Side-A (`+Z`) Twin Front Cover Panels (`[-41.8..-2.2]` & `[+2.2..+41.8]`, `y ∈ [-15.2..+22.4]`)
+    // mounted flush on the metallic front shell (`z = +4.56 mm`) with true `R = 11.8 mm` circular hollow gear windows!
+    let mut cover_square_front = empty_mesh();
+    let front_cov_z = 4.56 * MM;
+    let gx0 = -41.8 * MM;
+    let gx1 = 41.8 * MM;
+    let gy0 = -15.2 * MM;
+    let gy1 = 22.4 * MM;
+    append_mesh(
+        &mut cover_square_front,
+        &build_art_rect_with_round_hole(
+            -41.8 * MM,
+            gy0,
+            -2.2 * MM,
+            gy1,
+            -21.25 * MM,
+            2.20 * MM,
+            11.8 * MM,
+            front_cov_z,
+            gx0,
+            gx1,
+            gy0,
+            gy1,
+            14,
+        ),
+        Mat4::IDENTITY,
+    );
+    append_mesh(
+        &mut cover_square_front,
+        &build_art_rect_with_round_hole(
+            2.2 * MM,
+            gy0,
+            41.8 * MM,
+            gy1,
+            21.25 * MM,
+            2.20 * MM,
+            11.8 * MM,
+            front_cov_z,
+            gx0,
+            gx1,
+            gy0,
+            gy1,
+            14,
+        ),
+        Mat4::IDENTITY,
+    );
 
-    // Side-B (`-Z`) Ultra-HD SDF-Masked Rectangular Center-Cropped Cover (`90.0 x 46.0 mm` at `x ∈ [-45..+45], y ∈ [-16.5..+29.5]`)
-    // Samples native full-resolution `artwork_tex` directly via `Mode 12` SDF + UV window mask (zero resampling blur!)
-    let back_masked_cover = build_art_quad(-45.0 * MM, -16.5 * MM, 45.0 * MM, 29.5 * MM, -3.85 * MM, -1.0);
+    // Side-B (`-Z`) Expanded Ultra-HD SDF-Masked Center-Cropped Cover (`95.6 x 59.6 mm` at `x ∈ [-47.8..+47.8], y ∈ [-29.8..+29.8]`)
+    // Flush on the rear metallic face (`z = -4.58 mm`), filling almost the entire back of the cassette!
+    let back_masked_cover = build_art_quad(-47.8 * MM, -29.8 * MM, 47.8 * MM, 29.8 * MM, -4.58 * MM, -1.0);
 
-    for &(bx, by, bw, bh) in &[
-        (0.0, 13.98 * MM, 23.8 * MM, 0.36 * MM),
-        (0.0, -9.58 * MM, 23.8 * MM, 0.36 * MM),
-        (-11.78 * MM, 2.20 * MM, 0.36 * MM, 23.8 * MM),
-        (11.78 * MM, 2.20 * MM, 0.36 * MM, 23.8 * MM),
-    ] {
+    // Blue Structural Accents (matching Image 4 blue annotations: reel window bezels, capstan collars, & bottom counter grille!)
+    let mut blue_accents = empty_mesh();
+    // 1) Two circular blue bezel rings framing the hollow gear windows on the front shell
+    for &sx in &[-1.0f32, 1.0f32] {
         append_mesh(
-            &mut internal_fasteners,
-            &build_chamfer_box(bw, bh, 0.45 * MM, 0.08 * MM),
-            Mat4::from_translation(Vec3::new(bx, by, 3.82 * MM)),
+            &mut blue_accents,
+            &build_xy_disc(11.4 * MM, 12.6 * MM, 0.75 * MM, 48),
+            Mat4::from_translation(Vec3::new(sx * 21.25 * MM, 2.20 * MM, 4.62 * MM)),
+        );
+        // 2) Two blue capstan hole collar rings at bottom (`±23.80, -24.20`)
+        append_mesh(
+            &mut blue_accents,
+            &build_xy_disc(1.70 * MM, 2.85 * MM, 0.65 * MM, 28),
+            Mat4::from_translation(Vec3::new(sx * 23.80 * MM, -24.20 * MM, 5.56 * MM)),
+        );
+    }
+    // 3) Bottom center blue rectangular frame + 8 vertical counter/grille bars (`x ∈ [-15.2..+15.2], y ∈ [-24.8..-19.4]`)
+    let grille_z = 5.54 * MM;
+    append_mesh(
+        &mut blue_accents,
+        &build_chamfer_box(31.2 * MM, 0.75 * MM, 0.55 * MM, 0.10 * MM),
+        Mat4::from_translation(Vec3::new(0.0, -19.2 * MM, grille_z)),
+    );
+    append_mesh(
+        &mut blue_accents,
+        &build_chamfer_box(31.2 * MM, 0.75 * MM, 0.55 * MM, 0.10 * MM),
+        Mat4::from_translation(Vec3::new(0.0, -25.0 * MM, grille_z)),
+    );
+    for &sx in &[-1.0f32, 1.0f32] {
+        append_mesh(
+            &mut blue_accents,
+            &build_chamfer_box(0.80 * MM, 6.4 * MM, 0.55 * MM, 0.10 * MM),
+            Mat4::from_translation(Vec3::new(sx * 15.2 * MM, -22.1 * MM, grille_z)),
+        );
+    }
+    for k in 0..8 {
+        let bx = -12.6 + (k as f32) * 3.6;
+        let bar_w = if k >= 5 { 1.35 * MM } else { 1.85 * MM };
+        append_mesh(
+            &mut blue_accents,
+            &build_chamfer_box(bar_w, 4.1 * MM, 0.50 * MM, 0.08 * MM),
+            Mat4::from_translation(Vec3::new(bx * MM, -22.1 * MM, grille_z)),
         );
     }
 
     // =========================================================================
-    // 5. SPINNING FLANGES, SMOOTH-BARREL 6-SPLINE HUBS & SMOOTH GUIDE ROLLERS
+    // 5. SPINNING FLANGES, SMOOTH-BARREL 6-SPLINE HUBS, GUIDE ROLLERS & IDLER GEARS
     // =========================================================================
     let reel_metallic_flange = build_open_reel_flange();
     let (reel_splined_hub, reel_clamp_accent) = build_smooth_hub_and_clamp();
     let guide_roller = build_smooth_flanged_roller();
+    let idler_gear_side = build_toothed_gear(SIDE_IDLER_RADIUS_MM * MM, 1.50 * MM, 3.4 * MM, 14);
+    let idler_gear_center = build_toothed_gear(CENTER_IDLER_RADIUS_MM * MM, 1.50 * MM, 3.4 * MM, 12);
 
     CassetteMeshes {
         internal_skeleton,
@@ -1010,6 +1193,7 @@ pub fn build_complete_cassette() -> CassetteMeshes {
         tape_ribbon_path,
         shell_rear_crystal,
         shell_front_crystal,
+        blue_accents,
         cover_square_front,
         back_masked_cover,
         reel_metallic_flange,
@@ -1018,5 +1202,7 @@ pub fn build_complete_cassette() -> CassetteMeshes {
         tape_pack_left,
         tape_pack_right,
         guide_roller,
+        idler_gear_side,
+        idler_gear_center,
     }
 }

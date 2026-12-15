@@ -14,6 +14,7 @@ pub enum CdPartId {
     // Jewel Case Main Body (moves with caseGroup)
     BackTray,
     BackInlayCard,
+    SpineInlayStrip,
     SideWallLeft,
     SideWallRight,
     SideWallTop,
@@ -57,6 +58,7 @@ pub enum CdMaterialPass {
     DiscPrintedLabel = 9,        // Radial-UV printed album art disc label with UV clearcoat
     HolographicDiffraction = 10, // Backside rainbow diffraction grating (CDDiffractionShader)
     ContactShadow = 11,          // 7-stop radial Gaussian contact shadow
+    SpinePrintedCard = 12,       // Left spine printed album name & dynamic color strip
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,10 +129,20 @@ pub fn build_complete_cd_jewel_case_and_disc() -> Vec<CdSubMesh> {
     ));
 
     // =========================================================================
-    // B. Four Rounded Injection-Molded Side Walls (`edgeR = 0.012`)
+    // A3. Left Spine Printed Strip (`SpineInlayStrip`): Dynamic color & album name
     // =========================================================================
     let back_depth = CASE_DEPTH - WALL_THICK;
     let side_z = -CASE_DEPTH * 0.5 + back_depth * 0.5;
+    meshes.push(build_spine_inlay_plane(
+        CASE_HEIGHT - 0.06,
+        back_depth - 0.022,
+        -CASE_WIDTH * 0.5 - 0.0025,
+        side_z,
+    ));
+
+    // =========================================================================
+    // B. Four Rounded Injection-Molded Side Walls (`edgeR = 0.012`)
+    // =========================================================================
 
     meshes.push(build_rounded_box_mesh(
         CdPartId::SideWallLeft,
@@ -213,8 +225,8 @@ pub fn build_complete_cd_jewel_case_and_disc() -> Vec<CdSubMesh> {
 
     // =========================================================================
     // D. Front Lid Hinge Assembly (`caseLidHinge`)
-    //    Outer front face = Album Cover (`BookletFront` at z = +0.003, facing +Z outside)
-    //    Inner lid & inner booklet = 20% transparent PMMA acrylic
+    //    Outer front face = Album Cover (`BookletFront` at z = +0.004, facing +Z outside, single-sided)
+    //    Inner back face = 0% cover visibility (BookletBack omitted so inside of lid is completely clean)
     // =========================================================================
     let booklet_w = CASE_WIDTH * 0.968;
     let booklet_h = CASE_HEIGHT * 0.968;
@@ -224,13 +236,6 @@ pub fn build_complete_cd_jewel_case_and_disc() -> Vec<CdSubMesh> {
         booklet_h,
         [CASE_WIDTH * 0.5, 0.0, 0.004],
         false,
-    ));
-    meshes.push(build_booklet_plane(
-        CdPartId::BookletBack,
-        booklet_w,
-        booklet_h,
-        [CASE_WIDTH * 0.5, 0.0, -WALL_THICK - 0.004],
-        true,
     ));
 
     //=========================================================================
@@ -670,6 +675,28 @@ fn build_back_inlay_plane(width: f32, height: f32, z: f32) -> CdSubMesh {
         part_id: CdPartId::BackInlayCard,
         group: CdNodeGroup::CaseBody,
         material: CdMaterialPass::BackInlayPrintedCard,
+        vertices,
+        indices,
+        double_sided: false,
+        depth_write: true,
+    }
+}
+
+fn build_spine_inlay_plane(height: f32, depth: f32, x: f32, center_z: f32) -> CdSubMesh {
+    let hh = height * 0.5;
+    let hd = depth * 0.5;
+    // Left spine facing -X: text flows top (+Y) to bottom (-Y), upright toward front (+Z)
+    let vertices = vec![
+        CdVertex { position: [x, hh, center_z - hd], normal: [-1.0, 0.0, 0.0], uv: [0.0, 1.0] },
+        CdVertex { position: [x, hh, center_z + hd], normal: [-1.0, 0.0, 0.0], uv: [0.0, 0.0] },
+        CdVertex { position: [x, -hh, center_z + hd], normal: [-1.0, 0.0, 0.0], uv: [1.0, 0.0] },
+        CdVertex { position: [x, -hh, center_z - hd], normal: [-1.0, 0.0, 0.0], uv: [1.0, 1.0] },
+    ];
+    let indices = vec![0, 2, 1, 0, 3, 2];
+    CdSubMesh {
+        part_id: CdPartId::SpineInlayStrip,
+        group: CdNodeGroup::CaseBody,
+        material: CdMaterialPass::SpinePrintedCard,
         vertices,
         indices,
         double_sided: false,

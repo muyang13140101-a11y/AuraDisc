@@ -53,17 +53,19 @@ public sealed partial class LyricsShareDialog : ContentDialog
     private readonly ThemeParams _themeParams = new();
     private int _fxIdx = 1;      // Default 星芒流星雨
     private readonly OpticalFxParams _fxParams = new();
-    private int _alignIdx = 0;   // Left Swiss alignment
-    private int _sizeIdx = 1;
+    private int _alignIdx = 0;   // 0 = 左齐排
+    private int _sizeIdx = 7;    // Default 小三 / 标准
+    private double _customFontScale = 1.0;
     private int _fontIdx = 0;
-    private int _colorIdx = 0;   // 0 = Auto theme-curated ink!
-    private int _coverSrcIdx = 0; // 0 = MotionStreamPreferred, 1 = StaticLosslessOnly, 2 = PureTypographic
-    private int _surfaceIdx = 1;  // 1 = CottonRag300g
+    private int _colorIdx = 0;   // 0 = 自适应
+    private int _coverSrcIdx = 1; // Auto-switches to 0 (动态封面) if motion resource exists, else stays 1 (静态封面)
+    private bool _userPickedCoverSrc;
+    private int _surfaceIdx = 3;  // 3 = 亚麻纹
     private int _mp4DurSec = 10;  // Selectable 6 / 10 / 15s!
-    private int _qrModeIdx = 0;   // 0 = Off, 1 = Spotify, 2 = Apple Music, 3 = NetEase, 4 = QQ Music
+    private int _qrModeIdx = 0;   // 0 = 关闭 (default Off)
     private bool _hierarchicalFocus = true;
     private bool _showTimecode = true;
-    private bool _showSwatches;
+    private bool _showSwatches = false; // Default Off
 
     private bool _linePickerMode = true;
     private bool _suppressTextSync;
@@ -73,58 +75,165 @@ public sealed partial class LyricsShareDialog : ContentDialog
 
     private static readonly (string Label, string Sub, int ExportW, int ExportH, int VideoW, int VideoH, int PrevW, int PrevH)[] RatioSpecs =
     {
-        ("16:9 实况宽幕", "3840×2160 横屏", 3840, 2160, 1920, 1080, 768, 432),
-        ("9:16 竖屏实况", "2160×3840 故事/抖音", 2160, 3840, 1080, 1920, 432, 768),
-        ("3:4 社交画报", "2400×3200 小红书/IG", 2400, 3200, 1080, 1440, 540, 720),
-        ("1:1 典藏方卡", "3000×3000 实体唱片", 3000, 3000, 1440, 1440, 640, 640),
-        ("21:9 电影银幕", "3840×1646 变形宽银幕", 3840, 1646, 1920, 824, 812, 348),
+        ("16:9", "3840×2160", 3840, 2160, 1920, 1080, 768, 432),
+        ("9:16", "2160×3840", 2160, 3840, 1080, 1920, 432, 768),
+        ("3:4",  "2400×3200", 2400, 3200, 1080, 1440, 540, 720),
+        ("1:1",  "3000×3000", 3000, 3000, 1440, 1440, 640, 640),
+        ("21:9", "3840×1646", 3840, 1646, 1920, 824, 812, 348),
     };
 
     private static readonly (string Label, string Sub)[] PresetSpecs =
     {
-        ("日版黑胶侧标", "3:4 · 黑胶封套 + OBI侧标 + 午后百叶窗影"),
-        ("苏黎世网格 1968", "3:4 · 国际主义十字网格 + 300g纯棉纸"),
-        ("Apple 实况画境", "9:16 · 动态视频视窗 + 逐行聚焦吟唱"),
-        ("液态光学棱镜", "16:9 · 满幅动态原画 + 折射玻璃铭牌"),
-        ("独立画报刊物", "3:4 · 偏置构图 + 序号诗行 + 宋体人文"),
-        ("哈苏暗房印相", "1:1 · 120胶片齿孔框 + 35mm银盐片门"),
-        ("涩谷唱片小票", "9:16 · 锯齿热敏收据 + 网点封面 + 二维码"),
-        ("烫金亚麻礼盒", "1:1 · 深色书衣织纹 + 香槟金扫光细框"),
+        ("日版碟", "3:4 · 唱片碟 + 亚麻纹"),
+        ("网格页", "3:4 · 网格页 + 纯棉纸"),
+        ("流光幕", "9:16 · 流光幕 + 极光幕"),
+        ("玻璃牌", "16:9 · 玻璃牌 + 水波影"),
+        ("刊物页", "3:4 · 刊物页 + 胶片光"),
+        ("暗房片", "1:1 · 接触片 + 银盐粒"),
+        ("小票单", "9:16 · 小票单 + 报纸点"),
+        ("亚麻盒", "1:1 · 亚麻盒 + 碎金箔"),
     };
 
     private static readonly (string Label, string Sub)[] AlignSpecs =
     {
-        ("左对齐", "瑞士现代阅读节奏"),
-        ("居中对齐", "古典画廊中轴对称"),
-        ("右对齐", "东方诗意视觉留白"),
-        ("两端对齐", "刊物方块齐整版心"),
+        ("左齐排", "齐左排版"),
+        ("居中排", "中轴居中"),
+        ("右齐排", "齐右留白"),
+        ("两端齐", "齐行版心"),
+        ("缩进排", "错落缩进"),
+        ("阶梯排", "诗行阶梯"),
     };
 
-    private static readonly (string Label, string Sub)[] SizeSpecs =
+    private static readonly (string Label, double Scale)[] SizeSpecs =
     {
-        ("清雅小字", "适合多行叙事与长段摘录"),
-        ("均衡标准", "兼顾留白呼吸与阅读清晰度"),
-        ("醒目金句", "突出核心副歌与情绪张力"),
-        ("巨幅海报", "极具冲击力的字排主视觉"),
+        ("初号", 1.72),
+        ("小初", 1.54),
+        ("一号", 1.38),
+        ("小一", 1.26),
+        ("二号", 1.16),
+        ("小二", 1.08),
+        ("三号", 1.02),
+        ("小三", 0.96),
+        ("四号", 0.90),
+        ("小四", 0.82),
+        ("五号", 0.74),
+        ("小五", 0.66),
     };
 
-    private static readonly (string Label, string Family, string Sub)[] FontSpecs =
-    {
-        ("微软雅黑 UI", "Microsoft YaHei UI", "现代几何无衬线"),
-        ("经典宋体", "SimSun", "人文书卷刊物衬线"),
-        ("温润楷体", "KaiTi", "手写书信与暗房签注"),
-        ("清秀仿宋", "FangSong", "古典文献雕版气质"),
-        ("Segoe Display", "Segoe UI Variable Display", "西文瑞士现代展示体"),
-        ("Georgia", "Georgia", "西文经典画报衬线体"),
-        ("Consolas", "Consolas", "档案编号与收据等宽体"),
-    };
+    private (string Label, string Family)[] _fontSpecs = Array.Empty<(string, string)>();
 
     private static readonly (string Label, string Sub)[] CoverSrcSpecs =
     {
-        ("动态视频流优先", "自动嵌入 Apple Music / TIDAL 官方动态封面"),
-        ("超清静态原图", "锁定无损高清静态专辑原画"),
-        ("纯字体排版", "隐藏封面图像，纯粹呈现网格与文字"),
+        ("动态封面", "动态视频封面"),
+        ("静态封面", "高清静态原画"),
+        ("纯字排版", "无封面纯字"),
     };
+
+    private static readonly (string Label, string Sub)[] QrModeSpecs =
+    {
+        ("关闭", "不显示二维码"),
+        ("Spotify", "Spotify 扫码"),
+        ("Apple", "Apple Music"),
+        ("网易云", "网易云音乐"),
+        ("QQ音乐", "QQ 音乐"),
+    };
+
+    private static readonly (string Label, ShareCardStudioEngine.LivePhotoExportFormat Format)[] LivePhotoFormatSpecs =
+    {
+        ("iOS 实况 (MOV)", ShareCardStudioEngine.LivePhotoExportFormat.IosMov),
+        ("安卓实况 (JPG)", ShareCardStudioEngine.LivePhotoExportFormat.AndroidJpg),
+    };
+
+    private static (string Label, string Family)[] BuildDynamicFontSpecs(bool preferCjk)
+    {
+        var cjkCurated = new (string Label, string Family)[]
+        {
+            ("微软雅黑", "Microsoft YaHei UI"),
+            ("等线", "DengXian"),
+            ("宋体", "SimSun"),
+            ("楷体", "KaiTi"),
+            ("仿宋", "FangSong"),
+            ("黑体", "SimHei"),
+            ("幼圆", "YouYuan"),
+            ("隶书", "LiSu"),
+            ("华文中宋", "STZhongsong"),
+            ("华文仿宋", "STFangsong"),
+            ("华文楷体", "STKaiti"),
+            ("华文行楷", "STXingkai"),
+        };
+        var latinCurated = new (string Label, string Family)[]
+        {
+            ("Segoe UI", "Segoe UI Variable Display"),
+            ("Georgia", "Georgia"),
+            ("Bahnschrift", "Bahnschrift"),
+            ("Palatino", "Palatino Linotype"),
+            ("Garamond", "Garamond"),
+            ("Cambria", "Cambria"),
+            ("Verdana", "Verdana"),
+            ("Calibri", "Calibri"),
+            ("Consolas", "Consolas"),
+            ("Times New Roman", "Times New Roman"),
+        };
+
+        var list = new List<(string Label, string Family)>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        string[] installedEn = Array.Empty<string>();
+        string[] installedZh = Array.Empty<string>();
+        try
+        {
+            installedEn = Microsoft.Graphics.Canvas.Text.CanvasTextFormat.GetSystemFontFamilies(new[] { "en-US" });
+            installedZh = Microsoft.Graphics.Canvas.Text.CanvasTextFormat.GetSystemFontFamilies(new[] { "zh-CN" });
+        }
+        catch { }
+        var installedSet = new HashSet<string>(installedEn, StringComparer.OrdinalIgnoreCase);
+        foreach (var z in installedZh) installedSet.Add(z);
+
+        void AppendGroup((string Label, string Family)[] group)
+        {
+            foreach (var g in group)
+            {
+                if (installedSet.Count == 0 || installedSet.Contains(g.Family) || installedSet.Contains(g.Label))
+                {
+                    if (seen.Add(g.Family)) list.Add(g);
+                }
+            }
+        }
+
+        void AppendInstalled(string[] pool, bool wantCjk)
+        {
+            foreach (string raw in pool)
+            {
+                string name = raw.Trim();
+                if (string.IsNullOrEmpty(name) || name.StartsWith("@")) continue;
+                string up = name.ToUpperInvariant();
+                if (up.Contains("EMOJI") || up.Contains("SYMBOL") || up.Contains("ICON") || up.Contains("WINGDING") || up.Contains("WEBDING") || up.Contains("MARLETT") || up.Contains("HOLOLENS"))
+                    continue;
+                bool hasCjk = name.Any(c => c >= 0x4E00 && c <= 0x9FFF);
+                bool looksCjk = hasCjk || up.Contains("PINGFANG") || up.Contains("SOURCE HAN") || up.Contains("NOTO SANS SC")
+                    || up.Contains("NOTO SERIF SC") || up.Contains("MISANS") || up.Contains("HARMONYOS") || up.Contains("ALIBABA") || up.Contains("LXGW");
+                if (wantCjk != looksCjk) continue;
+                if (seen.Add(name)) list.Add((name, name));
+            }
+        }
+
+        if (preferCjk)
+        {
+            AppendGroup(cjkCurated);
+            AppendInstalled(installedZh, wantCjk: true);
+            AppendGroup(latinCurated);
+            AppendInstalled(installedEn, wantCjk: false);
+        }
+        else
+        {
+            AppendGroup(latinCurated);
+            AppendInstalled(installedEn, wantCjk: false);
+            AppendGroup(cjkCurated);
+            AppendInstalled(installedZh, wantCjk: true);
+        }
+
+        return list.Count > 0 ? list.ToArray() : cjkCurated;
+    }
 
     public LyricsShareDialog(
         string title,
@@ -149,6 +258,9 @@ public sealed partial class LyricsShareDialog : ContentDialog
         _allLyricLines = allLyricLines ?? new List<string>();
         _positionSec = positionSec > 0 ? positionSec : 88.4;
         _durationSec = durationSec > 5 ? durationSec : 226.0;
+        bool isCjkSong = (_originalLyrics + _title).Any(c => c >= 0x4E00 && c <= 0x9FFF);
+        _fontSpecs = BuildDynamicFontSpecs(preferCjk: isCjkSong);
+        _coverSrcIdx = !string.IsNullOrWhiteSpace(motionStreamUrl) ? 0 : 1;
 
         InitializeComponent();
 
@@ -285,14 +397,6 @@ public sealed partial class LyricsShareDialog : ContentDialog
                 UpdateControlsAndPreview();
             };
         }
-        if (_btnCycleQr != null)
-        {
-            _btnCycleQr.Click += (_, _) =>
-            {
-                _qrModeIdx = (_qrModeIdx + 1) % 5;
-                UpdateControlsAndPreview();
-            };
-        }
 
         if (DropdownOverlayHost != null)
         {
@@ -318,71 +422,78 @@ public sealed partial class LyricsShareDialog : ContentDialog
             };
         }
 
-        WireDropdownButton(root, "BtnDropPreset", "preset", DropWrapPreset, BuildPresetOptions, () => _presetIdx, ApplyPreset, 268);
+        WireDropdownButton(root, "BtnDropPreset", "preset", DropWrapPreset, BuildPresetOptions, () => _presetIdx, ApplyPreset, 112);
         WireDropdownButton(root, "BtnDropRatio", "ratio", DropWrapRatio, BuildRatioOptions, () => _ratioIdx, idx =>
         {
             _presetIdx = -1;
             _ratioIdx = idx;
             UpdateControlsAndPreview();
-        });
+        }, 88);
         WireDropdownButton(root, "BtnDropTheme", "theme", DropWrapTheme, BuildThemeOptions, () => _themeIdx, idx =>
         {
             _presetIdx = -1;
             _themeIdx = idx;
-            // Smart tactile finish pairing per theme!
             _surfaceIdx = idx switch
             {
-                0 or 1 => 0,      // PureOptical
-                6 or 11 => 3,     // LinenBookcloth
-                8 => 2,           // SilverHalide35mm
-                12 => 6,          // KraftPaper
-                13 or 17 => 5,    // WashiFiber
-                14 or 22 => 7,    // FrostedAcrylic
-                18 or 21 => 8,    // VelvetMatte
-                19 => 9,          // NewsprintHalftone
-                23 => 11,         // VintageParchment
-                _ => 1,           // CottonRag300g
+                0 or 1 => 0,
+                6 or 11 => 3,
+                8 => 2,
+                12 => 6,
+                13 or 17 => 5,
+                14 or 22 => 7,
+                18 or 21 => 8,
+                19 => 9,
+                23 => 11,
+                _ => 1,
             };
             UpdateControlsAndPreview();
             RefreshThemeSubPageCascade();
-        }, 280, closeOnPick: false);
+        }, 112, closeOnPick: false);
         WireDropdownButton(root, "BtnDropFx", "fx", DropWrapFx, BuildFxOptions, () => _fxIdx, idx =>
         {
             _presetIdx = -1;
             _fxIdx = idx;
             UpdateControlsAndPreview();
             RefreshFxSubPageCascade();
-        }, 268, closeOnPick: false);
+        }, 112, closeOnPick: false);
         WireDropdownButton(root, "BtnDropAlign", "align", DropWrapAlign, BuildAlignOptions, () => _alignIdx, idx =>
         {
             _alignIdx = idx;
             UpdateControlsAndPreview();
-        });
+        }, 100);
         WireDropdownButton(root, "BtnDropSize", "size", DropWrapSize, BuildSizeOptions, () => _sizeIdx, idx =>
         {
             _sizeIdx = idx;
+            _customFontScale = SizeSpecs[Math.Clamp(idx, 0, SizeSpecs.Length - 1)].Scale;
             UpdateControlsAndPreview();
-        });
+            RefreshSizeSubPageCascade();
+        }, 92, closeOnPick: false);
         WireDropdownButton(root, "BtnDropFont", "font", DropWrapFont, BuildFontOptions, () => _fontIdx, idx =>
         {
             _fontIdx = idx;
             UpdateControlsAndPreview();
-        });
+        }, 148);
         WireDropdownButton(root, "BtnDropColor", "color", DropWrapColor, BuildColorOptions, () => _colorIdx, idx =>
         {
             _colorIdx = idx;
             UpdateControlsAndPreview();
-        });
+        }, 104);
         WireDropdownButton(root, "BtnDropCoverSrc", "coversrc", DropWrapCoverSrc, BuildCoverSrcOptions, () => _coverSrcIdx, idx =>
         {
+            _userPickedCoverSrc = true;
             _coverSrcIdx = idx;
             UpdateControlsAndPreview();
-        }, 260);
+        }, 116);
         WireDropdownButton(root, "BtnDropSurface", "surface", DropWrapSurface, BuildSurfaceOptions, () => _surfaceIdx, idx =>
         {
             _surfaceIdx = idx;
             UpdateControlsAndPreview();
-        }, 250);
+        }, 104);
+        WireDropdownButton(root, "BtnCycleQr", "qr", root.FindName("DropWrapQr") as LiquidGlassControl, BuildQrOptions, () => _qrModeIdx, idx =>
+        {
+            _qrModeIdx = idx;
+            UpdateControlsAndPreview();
+        }, 108);
 
         if (_btnModeLinePicker != null) _btnModeLinePicker.Click += (_, _) => SwitchLyricsEditorMode(true);
         if (_btnModeManualEdit != null) _btnModeManualEdit.Click += (_, _) => SwitchLyricsEditorMode(false);
@@ -413,7 +524,25 @@ public sealed partial class LyricsShareDialog : ContentDialog
         if (root.FindName("BtnCopyCardImage") is Button bCopyImg) bCopyImg.Click += async (_, _) => await CopyCardPngToClipboardAsync();
         if (root.FindName(nameof(BtnExport4kCard)) is Button bExpPng) bExpPng.Click += async (_, _) => await Export4kCardAsync();
         if (root.FindName(nameof(BtnExportLiveMp4)) is Button bExpMp4) bExpMp4.Click += async (_, _) => await ExportLiveVideoMp4Async();
-        if (root.FindName("BtnExportLivePhoto") is Button bExpLp) bExpLp.Click += async (_, _) => { try { await ExportLivePhotoAsync(); } catch { } };
+        if (root.FindName("BtnExportLivePhoto") is Button bExpLp)
+        {
+            bExpLp.Click += (_, _) =>
+            {
+                var lpAnchor = root.FindName("DropWrapLivePhoto") as FrameworkElement ?? bExpLp;
+                if (_openMenuKey == "livephoto_fmt" && DropdownOverlayHost?.Visibility == Visibility.Visible)
+                {
+                    CloseDropdown();
+                    return;
+                }
+                var opts = LivePhotoFormatSpecs.Select((s, i) => new MenuOption(i, s.Label)).ToList();
+                OpenDropdownMenu("livephoto_fmt", lpAnchor, opts, -1, idx =>
+                {
+                    CloseDropdown();
+                    var fmt = LivePhotoFormatSpecs[Math.Clamp(idx, 0, LivePhotoFormatSpecs.Length - 1)].Format;
+                    _ = ExportLivePhotoAsync(fmt);
+                }, 148);
+            };
+        }
     }
 
     private void SetMp4Duration(int sec)
@@ -434,8 +563,21 @@ public sealed partial class LyricsShareDialog : ContentDialog
         if (DispatcherQueue != null)
         {
             _motionSession = new MotionCoverStreamSession(DispatcherQueue, _title, _artist, _album, streamUrl, isHls);
+            _motionSession.MotionAvailabilityChanged += () =>
+            {
+                if (!_userPickedCoverSrc && _motionSession?.HasMotionResource == true && _coverSrcIdx == 1)
+                {
+                    _coverSrcIdx = 0; // Auto-enable 动态封面 when motion cover is detected!
+                    UpdateControlsAndPreview();
+                }
+            };
             _motionSession.FrameUpdated += () =>
             {
+                if (!_userPickedCoverSrc && _coverSrcIdx == 1 && _motionSession?.HasLiveFrame == true)
+                {
+                    _coverSrcIdx = 0;
+                    UpdateControlsAndPreview();
+                }
                 UpdateMotionBadgeText();
             };
         }
@@ -448,18 +590,20 @@ public sealed partial class LyricsShareDialog : ContentDialog
         // Top-left resolution badge removed per UI cleanup.
     }
 
-    private (string Label, Color? CustomValue, Color DotPreview)[] GetColorSpecs()
+    private (string Label, Color? CustomValue, Color TextPreview)[] GetColorSpecs()
     {
         Color swatchAccent = _curatedSwatches.Length > 1 ? _curatedSwatches[1] : _palette.Accent;
         return new (string, Color?, Color)[]
         {
-            ("智能原装墨色", null, Color.FromArgb(255, 244, 242, 236)),
-            ("典藏宣纸白", Color.FromArgb(255, 248, 246, 240), Color.FromArgb(255, 248, 246, 240)),
-            ("铅字炭黑墨", Color.FromArgb(255, 22, 23, 26), Color.FromArgb(255, 22, 23, 26)),
-            ("香槟烫金墨", Color.FromArgb(255, 224, 198, 146), Color.FromArgb(255, 224, 198, 146)),
-            ("专辑专色墨", swatchAccent, swatchAccent),
-            ("暗房银盐灰", Color.FromArgb(255, 206, 204, 198), Color.FromArgb(255, 206, 204, 198)),
-            ("朱砂藏书印", Color.FromArgb(255, 178, 46, 44), Color.FromArgb(255, 178, 46, 44)),
+            ("自适应", null, Colors.White),
+            ("宣纸白", Color.FromArgb(255, 248, 246, 240), Color.FromArgb(255, 248, 246, 240)),
+            ("炭黑墨", Color.FromArgb(255, 24, 26, 30), Color.FromArgb(255, 168, 174, 186)),
+            ("香槟金", Color.FromArgb(255, 232, 204, 146), Color.FromArgb(255, 232, 204, 146)),
+            ("专辑色", swatchAccent, swatchAccent),
+            ("银盐灰", Color.FromArgb(255, 206, 208, 214), Color.FromArgb(255, 206, 208, 214)),
+            ("朱砂红", Color.FromArgb(255, 218, 82, 78), Color.FromArgb(255, 238, 102, 98)),
+            ("黛蓝墨", Color.FromArgb(255, 114, 158, 224), Color.FromArgb(255, 134, 178, 244)),
+            ("Mint", Color.FromArgb(255, 112, 216, 176), Color.FromArgb(255, 112, 216, 176)),
         };
     }
 
@@ -523,13 +667,16 @@ public sealed partial class LyricsShareDialog : ContentDialog
         AlignSpecs.Select((a, i) => new MenuOption(i, a.Label, a.Sub)).ToList();
 
     private List<MenuOption> BuildSizeOptions() =>
-        SizeSpecs.Select((s, i) => new MenuOption(i, s.Label, s.Sub)).ToList();
+        SizeSpecs.Select((s, i) => new MenuOption(i, s.Label)).ToList();
 
     private List<MenuOption> BuildFontOptions() =>
-        FontSpecs.Select((f, i) => new MenuOption(i, f.Label, f.Sub, null, f.Family)).ToList();
+        _fontSpecs.Select((f, i) => new MenuOption(i, f.Label, null, null, f.Family)).ToList();
 
     private List<MenuOption> BuildColorOptions() =>
-        GetColorSpecs().Select((c, i) => new MenuOption(i, c.Label, null, c.DotPreview)).ToList();
+        GetColorSpecs().Select((c, i) => new MenuOption(i, c.Label, null, c.TextPreview)).ToList();
+
+    private List<MenuOption> BuildQrOptions() =>
+        QrModeSpecs.Select((q, i) => new MenuOption(i, q.Label)).ToList();
 
     private List<MenuOption> BuildCoverSrcOptions() =>
         CoverSrcSpecs.Select((c, i) => new MenuOption(i, c.Label, c.Sub)).ToList();
@@ -553,29 +700,29 @@ public sealed partial class LyricsShareDialog : ContentDialog
         _colorIdx = 0;
         switch (_presetIdx)
         {
-            case 0: // 日版黑胶侧标
-                _ratioIdx = 2; _themeIdx = 6; _fxIdx = 1; _alignIdx = 0; _sizeIdx = 1; _fontIdx = 0; _surfaceIdx = 3;
+            case 0: // 日版碟
+                _ratioIdx = 2; _themeIdx = 6; _fxIdx = 1; _alignIdx = 0; _sizeIdx = 7; _customFontScale = 0.96; _fontIdx = 0; _surfaceIdx = 3;
                 break;
-            case 1: // 苏黎世网格 1968
-                _ratioIdx = 2; _themeIdx = 3; _fxIdx = 0; _alignIdx = 0; _sizeIdx = 2; _fontIdx = 0; _surfaceIdx = 1;
+            case 1: // 网格页
+                _ratioIdx = 2; _themeIdx = 3; _fxIdx = 0; _alignIdx = 0; _sizeIdx = 6; _customFontScale = 1.02; _fontIdx = 0; _surfaceIdx = 1;
                 break;
-            case 2: // Apple 实况画境
-                _ratioIdx = 1; _themeIdx = 0; _fxIdx = 9; _alignIdx = 0; _sizeIdx = 2; _fontIdx = 0; _surfaceIdx = 0;
+            case 2: // 流光幕
+                _ratioIdx = 1; _themeIdx = 0; _fxIdx = 9; _alignIdx = 0; _sizeIdx = 5; _customFontScale = 1.08; _fontIdx = 0; _surfaceIdx = 0;
                 break;
-            case 3: // 液态光学棱镜
-                _ratioIdx = 0; _themeIdx = 1; _fxIdx = 12; _alignIdx = 0; _sizeIdx = 1; _fontIdx = 0; _surfaceIdx = 7;
+            case 3: // 玻璃牌
+                _ratioIdx = 0; _themeIdx = 1; _fxIdx = 12; _alignIdx = 0; _sizeIdx = 7; _customFontScale = 0.96; _fontIdx = 0; _surfaceIdx = 7;
                 break;
-            case 4: // 独立画报刊物
-                _ratioIdx = 2; _themeIdx = 4; _fxIdx = 10; _alignIdx = 0; _sizeIdx = 1; _fontIdx = 1; _surfaceIdx = 1;
+            case 4: // 刊物页
+                _ratioIdx = 2; _themeIdx = 4; _fxIdx = 10; _alignIdx = 0; _sizeIdx = 7; _customFontScale = 0.96; _fontIdx = Math.Min(1, _fontSpecs.Length - 1); _surfaceIdx = 1;
                 break;
-            case 5: // 哈苏暗房印相
-                _ratioIdx = 3; _themeIdx = 8; _fxIdx = 10; _alignIdx = 0; _sizeIdx = 1; _fontIdx = 2; _surfaceIdx = 2;
+            case 5: // 暗房片
+                _ratioIdx = 3; _themeIdx = 8; _fxIdx = 10; _alignIdx = 0; _sizeIdx = 7; _customFontScale = 0.96; _fontIdx = Math.Min(2, _fontSpecs.Length - 1); _surfaceIdx = 2;
                 break;
-            case 6: // 涩谷唱片小票
-                _ratioIdx = 1; _themeIdx = 9; _fxIdx = 8; _alignIdx = 0; _sizeIdx = 0; _fontIdx = 6; _surfaceIdx = 9;
+            case 6: // 小票单
+                _ratioIdx = 1; _themeIdx = 9; _fxIdx = 8; _alignIdx = 0; _sizeIdx = 9; _customFontScale = 0.82; _fontIdx = 0; _surfaceIdx = 9;
                 break;
-            case 7: // 烫金亚麻礼盒
-                _ratioIdx = 3; _themeIdx = 11; _fxIdx = 13; _alignIdx = 1; _sizeIdx = 1; _fontIdx = 1; _surfaceIdx = 3;
+            case 7: // 亚麻盒
+                _ratioIdx = 3; _themeIdx = 11; _fxIdx = 13; _alignIdx = 1; _sizeIdx = 7; _customFontScale = 0.96; _fontIdx = Math.Min(1, _fontSpecs.Length - 1); _surfaceIdx = 3;
                 break;
         }
         UpdateControlsAndPreview();
@@ -602,13 +749,13 @@ public sealed partial class LyricsShareDialog : ContentDialog
         _fxIdx = Math.Clamp(_fxIdx, 0, ShareCardStudioEngine.OpticalFxSpecs.Length - 1);
         _alignIdx = Math.Clamp(_alignIdx, 0, AlignSpecs.Length - 1);
         _sizeIdx = Math.Clamp(_sizeIdx, 0, SizeSpecs.Length - 1);
-        _fontIdx = Math.Clamp(_fontIdx, 0, FontSpecs.Length - 1);
+        _fontIdx = Math.Clamp(_fontIdx, 0, Math.Max(0, _fontSpecs.Length - 1));
         _colorIdx = Math.Clamp(_colorIdx, 0, colors.Length - 1);
         _coverSrcIdx = Math.Clamp(_coverSrcIdx, 0, 2);
         _surfaceIdx = Math.Clamp(_surfaceIdx, 0, ShareCardStudioEngine.SurfaceSpecs.Length - 1);
 
         if (TxtDropPreset != null)
-            TxtDropPreset.Text = (_presetIdx >= 0 && _presetIdx < PresetSpecs.Length) ? PresetSpecs[_presetIdx].Label : "自由装帧";
+            TxtDropPreset.Text = (_presetIdx >= 0 && _presetIdx < PresetSpecs.Length) ? PresetSpecs[_presetIdx].Label : "自定义";
         if (TxtDropRatio != null) TxtDropRatio.Text = RatioSpecs[_ratioIdx].Label;
         if (TxtDropTheme != null)
         {
@@ -618,21 +765,25 @@ public sealed partial class LyricsShareDialog : ContentDialog
         }
         if (TxtDropFx != null) TxtDropFx.Text = ShareCardStudioEngine.OpticalFxSpecs[_fxIdx].Label;
         if (TxtDropAlign != null) TxtDropAlign.Text = AlignSpecs[_alignIdx].Label;
-        if (TxtDropSize != null) TxtDropSize.Text = SizeSpecs[_sizeIdx].Label;
-        if (TxtDropFont != null)
+        if (TxtDropSize != null)
+            TxtDropSize.Text = _sizeIdx >= 0 && _sizeIdx < SizeSpecs.Length ? SizeSpecs[_sizeIdx].Label : $"{Math.Round(_customFontScale * 100)}%";
+        if (TxtDropFont != null && _fontSpecs.Length > 0)
         {
-            TxtDropFont.Text = FontSpecs[_fontIdx].Label;
-            TxtDropFont.FontFamily = new FontFamily(FontSpecs[_fontIdx].Family);
+            TxtDropFont.Text = _fontSpecs[_fontIdx].Label;
+            try { TxtDropFont.FontFamily = new FontFamily(_fontSpecs[_fontIdx].Family); } catch { }
         }
-        if (TxtDropColor != null) TxtDropColor.Text = colors[_colorIdx].Label;
-        if (DotDropColor != null) DotDropColor.Fill = new SolidColorBrush(colors[_colorIdx].DotPreview);
+        if (TxtDropColor != null)
+        {
+            TxtDropColor.Text = colors[_colorIdx].Label;
+            TxtDropColor.Foreground = new SolidColorBrush(colors[_colorIdx].TextPreview);
+        }
 
         if (TxtDropCoverSrc != null)
         {
             TxtDropCoverSrc.Text = _coverSrcIdx switch
             {
-                1 => "静态原画",
-                2 => "纯字排印",
+                1 => "静态封面",
+                2 => "纯字排版",
                 _ => "动态封面",
             };
         }
@@ -646,17 +797,19 @@ public sealed partial class LyricsShareDialog : ContentDialog
         UpdatePillToggleVisual(_btnToggleHierarchy, _hierarchicalFocus);
         UpdatePillToggleVisual(_btnToggleTimecode, _showTimecode);
         UpdatePillToggleVisual(_btnToggleSwatches, _showSwatches);
-        if (_btnCycleQr != null)
+        if (Content is FrameworkElement qrRoot && qrRoot.FindName("TxtDropQr") is TextBlock txtQr)
         {
-            string qrName = _qrModeIdx switch
+            txtQr.Text = _qrModeIdx switch
             {
                 1 => "Spotify",
                 2 => "Apple",
                 3 => "网易云",
                 4 => "QQ音乐",
-                _ => "扫码关闭",
+                _ => "二维码关",
             };
-            _btnCycleQr.Content = qrName;
+        }
+        if (_btnCycleQr != null)
+        {
             UpdatePillToggleVisual(_btnCycleQr, _qrModeIdx > 0);
         }
 
@@ -714,7 +867,8 @@ public sealed partial class LyricsShareDialog : ContentDialog
             FxParams = _fxParams.Clone(),
             AlignIndex = _alignIdx,
             SizeIndex = _sizeIdx,
-            FontFamily = FontSpecs[_fontIdx].Family,
+            CustomFontScale = _customFontScale,
+            FontFamily = _fontSpecs.Length > 0 ? _fontSpecs[Math.Clamp(_fontIdx, 0, _fontSpecs.Length - 1)].Family : "Microsoft YaHei UI",
             CustomTextColor = GetColorSpecs()[_colorIdx].CustomValue,
             CoverMode = (ShareCoverSourceMode)_coverSrcIdx,
             SurfaceFinish = (ShareSurfaceFinish)_surfaceIdx,
@@ -905,7 +1059,7 @@ public sealed partial class LyricsShareDialog : ContentDialog
                 (dev, ds, t, loopDur, frameImg) =>
                 {
                     ICanvasImage? liveImg = opt.CoverMode == ShareCoverSourceMode.MotionStreamPreferred ? frameImg : null;
-                    ShareCardStudioEngine.RenderLyricCard(dev, ds, outW, outH, t, loopDur, coverBmp, liveImg, opt, isPreview: false);
+                    ShareCardStudioEngine.RenderLyricCard(dev, ds, outW, outH, t, loopDur, frameImg as CanvasBitmap, liveImg, opt, isPreview: false);
                 },
                 msg =>
                 {
@@ -957,10 +1111,11 @@ public sealed partial class LyricsShareDialog : ContentDialog
         }
     }
 
-    private async Task ExportLivePhotoAsync()
+    private async Task ExportLivePhotoAsync(ShareCardStudioEngine.LivePhotoExportFormat format)
     {
         if (_isExporting) return;
-        if (!BackgroundExportService.TryBegin("正在准备导出歌词实况照片..."))
+        string fmtLabel = format == ShareCardStudioEngine.LivePhotoExportFormat.IosMov ? "iOS 实况 (MOV)" : "安卓实况 (JPG)";
+        if (!BackgroundExportService.TryBegin($"正在准备导出 {fmtLabel}..."))
         {
             if (!_isUnloaded && ExportStatusText != null) ExportStatusText.Text = "当前已有后台导出任务进行中，请稍候...";
             return;
@@ -973,11 +1128,12 @@ public sealed partial class LyricsShareDialog : ContentDialog
             int dur = _mp4DurSec;
             var opt = BuildRenderOptions();
             string safeTitle = SanitizeFileName(_title);
-            string suggested = $"AuraDisc_LyricLivePhoto_{safeTitle}_{DateTime.Now:yyyyMMdd_HHmmss}.jpg";
+            string ext = format == ShareCardStudioEngine.LivePhotoExportFormat.IosMov ? ".mov" : ".jpg";
+            string suggested = $"AuraDisc_LyricLivePhoto_{safeTitle}_{DateTime.Now:yyyyMMdd_HHmmss}{ext}";
 
-            string? chosenJpgPath = await ShareCardStudioEngine.PickSaveFilePathAsync(
-                suggested, "实况照片 (JPG + MOV)", ".jpg", Windows.Storage.Pickers.PickerLocationId.PicturesLibrary);
-            if (string.IsNullOrWhiteSpace(chosenJpgPath))
+            string? chosenPath = await ShareCardStudioEngine.PickSaveFilePathAsync(
+                suggested, fmtLabel, ext, Windows.Storage.Pickers.PickerLocationId.PicturesLibrary);
+            if (string.IsNullOrWhiteSpace(chosenPath))
             {
                 BackgroundExportService.CancelBeforeStart();
                 if (!_isUnloaded && ExportStatusText != null) ExportStatusText.Text = "已取消导出。";
@@ -988,18 +1144,19 @@ public sealed partial class LyricsShareDialog : ContentDialog
             using var coverBmp = await LoadWin2dCoverAsync(device);
             MotionCoverStreamSession? activeMotion = opt.CoverMode == ShareCoverSourceMode.MotionStreamPreferred ? _motionSession : null;
 
-            var (jpgPath, movPath) = await ShareCardStudioEngine.ExportLivePhotoPairAsync(
-                outW, outH, outW, outH, _animTimeSec, dur, $"AuraDisc_LyricLP_{safeTitle}", chosenJpgPath,
+            string outPath = await ShareCardStudioEngine.ExportLivePhotoByFormatAsync(
+                format,
+                outW, outH, outW, outH, _animTimeSec, dur, $"AuraDisc_LyricLP_{safeTitle}", chosenPath,
                 coverBmp, activeMotion,
                 (dev, ds, t, loopDur, frameImg) =>
                 {
                     ICanvasImage? liveImg = opt.CoverMode == ShareCoverSourceMode.MotionStreamPreferred ? frameImg : null;
-                    ShareCardStudioEngine.RenderLyricCard(dev, ds, outW, outH, t, loopDur, coverBmp, liveImg, opt, isPreview: false);
+                    ShareCardStudioEngine.RenderLyricCard(dev, ds, outW, outH, t, loopDur, frameImg as CanvasBitmap, liveImg, opt, isPreview: false);
                 },
                 (dev, ds, t, loopDur, frameImg) =>
                 {
                     ICanvasImage? liveImg = opt.CoverMode == ShareCoverSourceMode.MotionStreamPreferred ? frameImg : null;
-                    ShareCardStudioEngine.RenderLyricCard(dev, ds, outW, outH, t, loopDur, coverBmp, liveImg, opt, isPreview: false);
+                    ShareCardStudioEngine.RenderLyricCard(dev, ds, outW, outH, t, loopDur, frameImg as CanvasBitmap, liveImg, opt, isPreview: false);
                 },
                 msg =>
                 {
@@ -1013,23 +1170,23 @@ public sealed partial class LyricsShareDialog : ContentDialog
                     }
                 });
 
-            BackgroundExportService.CompleteSuccess("实况照片已导出 · 点击定位文件", jpgPath);
+            BackgroundExportService.CompleteSuccess($"{fmtLabel} 已导出 · 点击定位文件", outPath);
             if (!_isUnloaded)
             {
                 DispatcherQueue?.TryEnqueue(() =>
                 {
-                    if (!_isUnloaded && ExportStatusText != null) ExportStatusText.Text = $"已导出实况照片：{jpgPath} + {System.IO.Path.GetFileName(movPath)}";
+                    if (!_isUnloaded && ExportStatusText != null) ExportStatusText.Text = $"已导出 {fmtLabel}：{outPath}";
                 });
             }
         }
         catch (Exception ex)
         {
-            BackgroundExportService.CompleteError($"实况照片导出失败：{ex.Message}");
+            BackgroundExportService.CompleteError($"{fmtLabel} 导出失败：{ex.Message}");
             if (!_isUnloaded)
             {
                 DispatcherQueue?.TryEnqueue(() =>
                 {
-                    if (!_isUnloaded && ExportStatusText != null) ExportStatusText.Text = $"实况照片导出失败：{ex.Message}";
+                    if (!_isUnloaded && ExportStatusText != null) ExportStatusText.Text = $"{fmtLabel} 导出失败：{ex.Message}";
                 });
             }
         }
@@ -1348,25 +1505,12 @@ public sealed partial class LyricsShareDialog : ContentDialog
                 VerticalAlignment = VerticalAlignment.Center,
             };
 
-            if (opt.SwatchColor is Color sw)
-            {
-                titleRow.Children.Add(new Ellipse
-                {
-                    Width = 10,
-                    Height = 10,
-                    Fill = new SolidColorBrush(sw),
-                    Stroke = new SolidColorBrush(Color.FromArgb(150, 255, 255, 255)),
-                    StrokeThickness = 1,
-                    VerticalAlignment = VerticalAlignment.Center,
-                });
-            }
-
             var lbl = new TextBlock
             {
                 Text = opt.Label,
-                FontSize = 12,
+                FontSize = !string.IsNullOrEmpty(opt.FontPreview) ? 13.0 : 12.5,
                 FontWeight = isSelected ? FontWeights.Bold : FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(Colors.White),
+                Foreground = new SolidColorBrush(opt.SwatchColor ?? Colors.White),
                 TextAlignment = TextAlignment.Center,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -1374,7 +1518,7 @@ public sealed partial class LyricsShareDialog : ContentDialog
             };
             if (!string.IsNullOrEmpty(opt.FontPreview))
             {
-                lbl.FontFamily = new FontFamily(opt.FontPreview);
+                try { lbl.FontFamily = new FontFamily(opt.FontPreview); } catch { }
             }
             titleRow.Children.Add(lbl);
             centerStack.Children.Add(titleRow);
@@ -1386,11 +1530,12 @@ public sealed partial class LyricsShareDialog : ContentDialog
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Center,
                 VerticalContentAlignment = VerticalAlignment.Center,
-                Padding = new Thickness(8, 5, 8, 5),
-                CornerRadius = new CornerRadius(12),
+                Height = 30,
+                Padding = new Thickness(10, 0, 10, 0),
+                CornerRadius = new CornerRadius(10),
                 BorderThickness = new Thickness(0),
                 Background = new SolidColorBrush(isSelected ? Color.FromArgb(72, 255, 255, 255) : Colors.Transparent),
-                Foreground = new SolidColorBrush(Colors.White),
+                Foreground = new SolidColorBrush(opt.SwatchColor ?? Colors.White),
             };
             itemBtn.Click += (_, _) => onPick(capturedIdx);
             DropdownMenuItemsPanel.Children.Add(itemBtn);
@@ -1401,12 +1546,17 @@ public sealed partial class LyricsShareDialog : ContentDialog
         double hostH = Math.Max(300.0, LyricsStudioRoot?.ActualHeight ?? 540.0);
         Point pt = anchor.TransformToVisual(coordRoot).TransformPoint(new Point(0, 0));
 
-        // Tight, sleek dropdown width hugging the title with zero wasted side margins
-        int maxChars = options.Count > 0 ? options.Max(o => o.Label.Length) : 5;
-        double contentW = Math.Clamp(maxChars * 14.5 + 34.0, 112.0, 168.0);
-        double menuW = Math.Min(Math.Max(anchor.ActualWidth, Math.Min(customMinWidth, contentW)), 172.0);
-        double rowH = 30.0;
-        double estMenuH = Math.Min(310.0, options.Count * rowH + 20.0);
+        // Ultra-tight dropdown width strictly fitted to label width + clean margin (zero wasted space!)
+        static double EstimateLabelPx(string s)
+        {
+            double px = 0;
+            foreach (char c in s) px += c >= 0x2E80 ? 13.5 : 8.0;
+            return px;
+        }
+        double maxLblPx = options.Count > 0 ? options.Max(o => EstimateLabelPx(o.Label)) : 48.0;
+        double menuW = Math.Clamp(maxLblPx + 34.0, 74.0, Math.Max(164.0, customMinWidth));
+        double rowH = 32.0;
+        double estMenuH = Math.Min(300.0, options.Count * rowH + 14.0);
 
         double spaceBelow = hostH - (pt.Y + anchor.ActualHeight + 6.0);
         double top = (spaceBelow >= estMenuH || spaceBelow >= pt.Y)
@@ -1429,10 +1579,87 @@ public sealed partial class LyricsShareDialog : ContentDialog
         {
             RefreshThemeSubPageCascade();
         }
+        else if (menuKey == "size")
+        {
+            RefreshSizeSubPageCascade();
+        }
         else if (FxSubPageCard != null)
         {
             FxSubPageCard.Visibility = Visibility.Collapsed;
         }
+    }
+
+    private void RefreshSizeSubPageCascade()
+    {
+        if (FxSubPageCard == null || FxSubPagePanel == null || DropdownMenuCard == null) return;
+        FxSubPagePanel.Children.Clear();
+
+        FxSubPagePanel.Children.Add(new TextBlock
+        {
+            Text = "自由字号微调",
+            FontSize = 13.5,
+            FontWeight = FontWeights.Bold,
+            Foreground = new SolidColorBrush(Colors.White),
+            Margin = new Thickness(2, 0, 2, 4),
+        });
+
+        var valRow = new Grid();
+        valRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        valRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        valRow.Children.Add(new TextBlock
+        {
+            Text = "字号比例",
+            FontSize = 13.0,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(Colors.White),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        var pctTxt = new TextBlock
+        {
+            Text = $"{Math.Round(_customFontScale * 100)}%",
+            FontSize = 13.0,
+            FontWeight = FontWeights.Bold,
+            Foreground = new SolidColorBrush(Colors.White),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        Grid.SetColumn(pctTxt, 1);
+        valRow.Children.Add(pctTxt);
+        FxSubPagePanel.Children.Add(valRow);
+
+        var slider = new Slider
+        {
+            Minimum = 60,
+            Maximum = 190,
+            Value = Math.Clamp(Math.Round(_customFontScale * 100), 60, 190),
+            StepFrequency = 2,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        slider.Resources["SliderTrackValueFill"] = new SolidColorBrush(Color.FromArgb(235, 255, 255, 255));
+        slider.Resources["SliderTrackValueFillPointerOver"] = new SolidColorBrush(Colors.White);
+        slider.Resources["SliderTrackFill"] = new SolidColorBrush(Color.FromArgb(56, 255, 255, 255));
+        slider.Resources["SliderThumbBackground"] = new SolidColorBrush(Color.FromArgb(245, 255, 255, 255));
+        slider.ValueChanged += (_, args) =>
+        {
+            _customFontScale = Math.Clamp(args.NewValue / 100.0, 0.60, 1.90);
+            pctTxt.Text = $"{Math.Round(args.NewValue)}%";
+            if (TxtDropSize != null) TxtDropSize.Text = $"{Math.Round(args.NewValue)}%";
+            RenderLivePreviewNow();
+        };
+        var sliderGlass = new LiquidGlassControl
+        {
+            DisableAutoSafePadding = true,
+            Padding = new Thickness(12, 4, 12, 4),
+            Height = 36,
+            InsetDipOverride = 4,
+            GlassCornerRadius = 18,
+            BlurAmount = 2.0,
+            RefThickness = 15,
+            TintOpacity = 0.16,
+        };
+        sliderGlass.Children.Add(slider);
+        FxSubPagePanel.Children.Add(sliderGlass);
+
+        PositionAndShowSubPageCard();
     }
 
     private void RefreshFxSubPageCascade()

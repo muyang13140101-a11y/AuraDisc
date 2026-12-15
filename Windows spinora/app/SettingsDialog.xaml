@@ -794,16 +794,17 @@
                                       DisableAutoSafePadding="True"
                                       HorizontalAlignment="Left"
                                       VerticalAlignment="Top"
-                                      MinWidth="228"
-                                      GlassCornerRadius="20"
+                                      MinWidth="124"
+                                      MaxWidth="192"
+                                      GlassCornerRadius="16"
                                       TintOpacity="0.22"
-                                      Padding="10,8">
-                <ScrollViewer MaxHeight="260"
+                                      Padding="6,6">
+                <ScrollViewer MaxHeight="240"
                               Background="Transparent"
                               VerticalScrollBarVisibility="Auto"
                               HorizontalScrollBarVisibility="Disabled"
                               HorizontalScrollMode="Disabled">
-                    <StackPanel x:Name="SettingsDropdownItemsPanel" Spacing="4" Background="Transparent"/>
+                    <StackPanel x:Name="SettingsDropdownItemsPanel" Spacing="2" Background="Transparent"/>
                 </ScrollViewer>
             </local:LiquidGlassControl>
         </Grid>
