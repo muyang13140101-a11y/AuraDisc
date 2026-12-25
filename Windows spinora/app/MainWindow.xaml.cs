@@ -3100,13 +3100,7 @@ public sealed partial class MainWindow : Window
             byte[] waveBgra = _ambientWaveGlassRt.GetPixelBytes();
             if (waveBgra.Length >= w * h * 4)
             {
-                unsafe
-                {
-                    fixed (byte* pWave = waveBgra)
-                    {
-                        NativeCore.spinora_glass_upload_aura_wave_bgra(pWave, w, h);
-                    }
-                }
+                NativeCore.spinora_glass_upload_aura_wave_bgra(waveBgra, w, h);
             }
         }
         catch { }
