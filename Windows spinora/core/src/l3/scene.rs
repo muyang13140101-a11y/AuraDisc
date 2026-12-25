@@ -286,7 +286,7 @@ pub struct L3Scene {
     mesh_cass_tape_path: GpuMesh,
     mesh_cass_shell_rear: GpuMesh,
     mesh_cass_shell_front: GpuMesh,
-    mesh_cass_blue_accents: GpuMesh,
+    mesh_cass_cream_accents: GpuMesh,
     mesh_cass_cover_front: GpuMesh,
     mesh_cass_back_card: GpuMesh,
     mesh_cass_flange: GpuMesh,
@@ -893,7 +893,7 @@ impl L3Scene {
             mesh_cass_tape_path: GpuMesh::from_data(&gpu.device, "cass-tape-path", &cass.tape_ribbon_path),
             mesh_cass_shell_rear: GpuMesh::from_data(&gpu.device, "cass-shell-rear", &cass.shell_rear_crystal),
             mesh_cass_shell_front: GpuMesh::from_data(&gpu.device, "cass-shell-front", &cass.shell_front_crystal),
-            mesh_cass_blue_accents: GpuMesh::from_data(&gpu.device, "cass-blue-accents", &cass.blue_accents),
+            mesh_cass_cream_accents: GpuMesh::from_data(&gpu.device, "cass-cream-accents", &cass.cream_accents),
             mesh_cass_cover_front: GpuMesh::from_data(&gpu.device, "cass-cover-front", &cass.cover_square_front),
             mesh_cass_back_card: GpuMesh::from_data(&gpu.device, "cass-back-card", &cass.back_masked_cover),
             mesh_cass_flange: GpuMesh::from_data(&gpu.device, "cass-flange", &cass.reel_metallic_flange),
@@ -2094,7 +2094,8 @@ impl L3Scene {
                     (shell_col[2] * 0.68 + 0.16).clamp(0.18, 0.88),
                     1.0,
                 ];
-                let blue_accent_col = [0.16, 0.44, 0.94, 1.0];
+                // Fixed warm creamy-white (`#F5F0E6`) for single center bore rings & lower-middle capstan/grille accents
+                let cream_accent_col = [0.961, 0.941, 0.902, 1.0];
                 let gear_alloy_col = [
                     (0.76 + ca[0] * 0.18).clamp(0.65, 0.96),
                     (0.80 + ca[1] * 0.16).clamp(0.68, 0.96),
@@ -2169,10 +2170,10 @@ impl L3Scene {
                 draws.push((&self.mesh_cass_idler_side, make_u(idler_r_m, gear_alloy_col, [0.16, 0.92, 0.0, 1.0], [0.0, self.time_secs, 0.0, 7.0]), false));
                 draws.push((&self.mesh_cass_idler_center, make_u(idler_c_m, gear_alloy_col, [0.16, 0.92, 0.0, 1.0], [0.0, self.time_secs, 0.0, 7.0]), false));
 
-                // 3. Opaque Dynamic Cover-Colored Anodized Metallic Rear & Front Shell Halves + Blue Structural Accents
+                // 3. Opaque Dynamic Cover-Colored Anodized Metallic Rear & Front Shell Halves + Fixed Creamy-White Structural Accents
                 draws.push((&self.mesh_cass_shell_rear, make_u(root_rot, shell_col, [shell_rough, shell_metal, shell_irid, 1.0], [0.0, self.time_secs, 0.0, 7.0]), false));
                 draws.push((&self.mesh_cass_shell_front, make_u(front_m, shell_col, [shell_rough, shell_metal, shell_irid, 1.0], [0.0, self.time_secs, 0.0, 7.0]), false));
-                draws.push((&self.mesh_cass_blue_accents, make_u(front_m, blue_accent_col, [0.20, 0.82, 0.0, 1.0], [0.0, self.time_secs, 0.0, 7.0]), false));
+                draws.push((&self.mesh_cass_cream_accents, make_u(front_m, cream_accent_col, [0.26, 0.08, 0.0, 1.0], [0.0, self.time_secs, 0.0, 0.0]), false));
 
                 // 4. Side-B Expanded Ultra-HD SDF-Masked Back Cover (`Mode 12`) & Side-A Twin Front Cover Panels with Hollow Gear Windows
                 draws.push((&self.mesh_cass_back_card, make_u(root_rot, [1.0, 1.0, 1.0, 1.0], [0.16, 0.04, 0.0, 1.0], [1.0, self.time_secs, 0.0, 12.0]), false));

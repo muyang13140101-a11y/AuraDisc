@@ -291,6 +291,9 @@ internal static partial class NativeCore
     public static unsafe partial void spinora_glass_upload_ambient_backdrop_bgra(byte* bgraPtr, uint width, uint height);
 
     [LibraryImport(DllName)]
+    public static unsafe partial void spinora_glass_upload_aura_wave_bgra(byte* bgraPtr, uint width, uint height);
+
+    [LibraryImport(DllName)]
     public static unsafe partial void spinora_glass_upload_overlay_snapshot_bgra(
         byte* bgraPtr,
         float x,

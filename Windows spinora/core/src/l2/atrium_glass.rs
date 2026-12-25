@@ -231,7 +231,8 @@ struct SceneComposeParams {
     has_overlay_snap: f32,
     has_ambient_snap: f32,
     has_unified_tex: f32,
-    scene_pad: [f32; 2],
+    has_aura_wave: f32,
+    scene_pad1: f32,
     motion_video_params: [f32; 4],
 }
 
@@ -394,6 +395,8 @@ struct SceneCompositor {
     ambient_srv: Option<ID3D11ShaderResourceView>,
     motion_video_tex: Option<ID3D11Texture2D>,
     motion_video_srv: Option<ID3D11ShaderResourceView>,
+    aura_wave_tex: Option<ID3D11Texture2D>,
+    aura_wave_srv: Option<ID3D11ShaderResourceView>,
     dummy_srv: ID3D11ShaderResourceView,
     base_tex: Option<ID3D11Texture2D>,
     base_rtv: Option<ID3D11RenderTargetView>,
@@ -748,6 +751,8 @@ impl AtriumGlassEngine {
                     ambient_srv: None,
                     motion_video_tex: None,
                     motion_video_srv: None,
+                    aura_wave_tex: None,
+                    aura_wave_srv: None,
                     dummy_srv: dummy_srv.unwrap(),
                     base_tex: None,
                     base_rtv: None,
@@ -945,6 +950,34 @@ impl AtriumGlassEngine {
         }
     }
 
+    pub fn update_aura_wave_bgra(&mut self, bgra: Option<&[u8]>, w: u32, h: u32) {
+        if let Some(bytes) = bgra {
+            if w > 0
+                && h > 0
+                && Self::upload_texture_bgra(
+                    &self.device,
+                    &self.context,
+                    &mut self.scene.aura_wave_tex,
+                    &mut self.scene.aura_wave_srv,
+                    w,
+                    h,
+                    bytes,
+                )
+                .is_ok()
+            {
+                self.scene.params.has_aura_wave = 1.0;
+                self.scene.base_dirty = true;
+                self.scene.modal_dirty = true;
+                return;
+            }
+        }
+        if self.scene.params.has_aura_wave > 0.0 {
+            self.scene.params.has_aura_wave = 0.0;
+            self.scene.base_dirty = true;
+            self.scene.modal_dirty = true;
+        }
+    }
+
     pub fn update_overlay_snapshot_bgra(&mut self, bgra: Option<&[u8]>, x: f32, y: f32, w: u32, h: u32) {
         if let Some(bytes) = bgra {
             if w > 0 && h > 0 && Self::upload_texture_bgra(
@@ -1090,11 +1123,12 @@ impl AtriumGlassEngine {
                     Some(self.scene.overlay_srv.clone().unwrap_or_else(|| self.scene.dummy_srv.clone())),
                     Some(self.scene.ambient_srv.clone().unwrap_or_else(|| self.scene.dummy_srv.clone())),
                     Some(self.scene.motion_video_srv.clone().unwrap_or_else(|| self.scene.dummy_srv.clone())),
+                    Some(self.scene.aura_wave_srv.clone().unwrap_or_else(|| self.scene.dummy_srv.clone())),
                 ];
                 self.context.PSSetShaderResources(0, Some(&srvs));
                 self.context.PSSetSamplers(0, Some(&[Some(self.linear_sampler.clone())]));
                 self.context.Draw(3, 0);
-                let clear_srvs: [Option<ID3D11ShaderResourceView>; 6] = [None, None, None, None, None, None];
+                let clear_srvs: [Option<ID3D11ShaderResourceView>; 7] = [None, None, None, None, None, None, None];
                 self.context.PSSetShaderResources(0, Some(&clear_srvs));
                 self.context.OMSetRenderTargets(None, None);
             }
@@ -2779,6 +2813,28 @@ pub unsafe extern "C" fn spinora_glass_upload_ambient_backdrop_bgra(
     if let Ok(mut guard) = engine_lock().lock() {
         if let Some(eng) = guard.as_mut() {
             eng.update_ambient_backdrop_bgra(slice, width, height);
+        }
+    }
+}
+
+/// # Safety
+/// If `bgra_ptr` is non-null, it must point to `width * height * 4` readable BGRA8 bytes.
+/// Pass `null` or `width = 0` to clear the live optical flare layer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn spinora_glass_upload_aura_wave_bgra(
+    bgra_ptr: *const u8,
+    width: u32,
+    height: u32,
+) {
+    let _ = ensure_engine_initialized();
+    let opt = if bgra_ptr.is_null() || width == 0 || height == 0 {
+        None
+    } else {
+        Some(unsafe { std::slice::from_raw_parts(bgra_ptr, (width as usize) * (height as usize) * 4) })
+    };
+    if let Ok(mut guard) = engine_lock().lock() {
+        if let Some(eng) = guard.as_mut() {
+            eng.update_aura_wave_bgra(opt, width, height);
         }
     }
 }

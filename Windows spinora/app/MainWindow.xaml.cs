@@ -81,6 +81,7 @@ public sealed partial class MainWindow : Window
     private LinearGradientBrush? _ambientGradientBrush;
     private Image? _ambientAuraWaveImage;
     private CanvasImageSource? _ambientWaveSource;
+    private CanvasRenderTarget? _ambientWaveGlassRt;
     private double _ambientFlowPhase;
     private long _lastAmbientWaveTick;
     private Vector3 _waveCurC1 = new(0.16f, 0.24f, 0.38f);
@@ -1307,7 +1308,17 @@ public sealed partial class MainWindow : Window
             int targetW = Math.Clamp((int)Math.Round(ambientGrid.ActualWidth * 0.65), 320, 1280);
             int targetH = Math.Clamp((int)Math.Round(ambientGrid.ActualHeight * 0.65), 180, 800);
             var rtb = new RenderTargetBitmap();
-            await rtb.RenderAsync(ambientGrid, targetW, targetH);
+            // Exclude AmbientAuraWaveImage from static snapshot because it is now streamed live at ~24fps via AuraWaveTex!
+            double savedWaveOpacity = _ambientAuraWaveImage?.Opacity ?? 1.0;
+            if (_ambientAuraWaveImage != null) _ambientAuraWaveImage.Opacity = 0.0;
+            try
+            {
+                await rtb.RenderAsync(ambientGrid, targetW, targetH);
+            }
+            finally
+            {
+                if (_ambientAuraWaveImage != null) _ambientAuraWaveImage.Opacity = savedWaveOpacity;
+            }
             if (rtb.PixelWidth <= 0 || rtb.PixelHeight <= 0) return;
 
             IBuffer pixelBuf = await rtb.GetPixelsAsync();
@@ -3056,21 +3067,47 @@ public sealed partial class MainWindow : Window
                 _ambientWaveSource = new CanvasImageSource(device, w, h, 96f);
                 _ambientAuraWaveImage.Source = _ambientWaveSource;
             }
-            using var ds = _ambientWaveSource.CreateDrawingSession(Colors.Transparent);
-            using var fx = new ComputeSharp.D2D1.WinUI.PixelShaderEffect<AmbientAuraWaveShader>();
-            fx.ConstantBuffer = new AmbientAuraWaveShader(
-                w, h,
-                (float)_ambientFlowPhase,
-                new ComputeSharp.Float3(_waveCurC1.X, _waveCurC1.Y, _waveCurC1.Z),
-                new ComputeSharp.Float3(_waveCurC2.X, _waveCurC2.Y, _waveCurC2.Z),
-                new ComputeSharp.Float3(_waveCurC3.X, _waveCurC3.Y, _waveCurC3.Z),
-                new ComputeSharp.Float3(_waveCurC4.X, _waveCurC4.Y, _waveCurC4.Z));
-            using var crop = new CropEffect
+            if (_ambientWaveGlassRt == null || _ambientWaveGlassRt.SizeInPixels.Width != w || _ambientWaveGlassRt.SizeInPixels.Height != h)
             {
-                Source = fx,
-                SourceRectangle = new Rect(0, 0, w, h),
-            };
-            ds.DrawImage(crop);
+                _ambientWaveGlassRt?.Dispose();
+                _ambientWaveGlassRt = new CanvasRenderTarget(device, w, h, 96f);
+            }
+
+            using (var dsRt = _ambientWaveGlassRt.CreateDrawingSession())
+            {
+                dsRt.Clear(Colors.Transparent);
+                using var fx = new ComputeSharp.D2D1.WinUI.PixelShaderEffect<AmbientAuraWaveShader>();
+                fx.ConstantBuffer = new AmbientAuraWaveShader(
+                    w, h,
+                    (float)_ambientFlowPhase,
+                    new ComputeSharp.Float3(_waveCurC1.X, _waveCurC1.Y, _waveCurC1.Z),
+                    new ComputeSharp.Float3(_waveCurC2.X, _waveCurC2.Y, _waveCurC2.Z),
+                    new ComputeSharp.Float3(_waveCurC3.X, _waveCurC3.Y, _waveCurC3.Z),
+                    new ComputeSharp.Float3(_waveCurC4.X, _waveCurC4.Y, _waveCurC4.Z));
+                using var crop = new CropEffect
+                {
+                    Source = fx,
+                    SourceRectangle = new Rect(0, 0, w, h),
+                };
+                dsRt.DrawImage(crop);
+            }
+
+            using (var ds = _ambientWaveSource.CreateDrawingSession(Colors.Transparent))
+            {
+                ds.DrawImage(_ambientWaveGlassRt);
+            }
+
+            byte[] waveBgra = _ambientWaveGlassRt.GetPixelBytes();
+            if (waveBgra.Length >= w * h * 4)
+            {
+                unsafe
+                {
+                    fixed (byte* pWave = waveBgra)
+                    {
+                        NativeCore.spinora_glass_upload_aura_wave_bgra(pWave, w, h);
+                    }
+                }
+            }
         }
         catch { }
     }

@@ -19,7 +19,8 @@ cbuffer SceneComposeParams : register(b0)
     float HasOverlaySnap;   // 1.0 = composite OverlaySnapTex over OverlayRect
     float HasAmbientSnap;   // 1.0 = sample exact XAML AmbientBackdropGrid texture
     float HasUnifiedTex;    // 1.0 = UnifiedTex is populated
-    float2 ScenePad;
+    float HasAuraWave;      // 1.0 = live ~24fps AmbientAuraWave optical lens flare & flowing veil texture is populated
+    float ScenePad1;
     float4 MotionVideoParams; // x = alpha (0..1), y = videoWidthFrac, z = videoAspect, w = featherStartRatio (0.68)
 };
 
@@ -29,6 +30,7 @@ Texture2D UnifiedTex : register(t2);
 Texture2D OverlaySnapTex : register(t3);
 Texture2D AmbientSnapTex : register(t4);
 Texture2D MotionVideoTex : register(t5);
+Texture2D AuraWaveTex : register(t6);
 SamplerState LinearClamp : register(s0);
 
 struct VSOut {
@@ -146,6 +148,13 @@ float4 PS(VSOut i) : SV_Target
         col = blendOrb(col, px, float2(WinSize.x * 0.5 - 60.0 * scale, WinSize.y - 180.0 * scale), 290.0 * scale, Orb2Color, 0.40);
         col = blendOrb(col, px, float2(WinSize.x * 0.5 - 90.0 * scale, WinSize.y - 200.0 * scale), 80.0 * scale, float4(0.984, 0.749, 0.141, 0.60), 0.24);
         col = blendOrb(col, px, float2(WinSize.x * 0.5 - 20.0 * scale, WinSize.y - 245.0 * scale), 55.0 * scale, float4(0.220, 0.741, 0.973, 0.60), 0.22);
+    }
+
+    // Live ~24fps Layer 2+3 AmbientAuraWave (4-color cover veil + drifting rainbow prism arc & starburst optical lens flare)
+    // Composited dynamically on GPU in all 3D carrier modes (CD / Vinyl / Gramophone / Cassette) so Liquid Glass refracts live screen light!
+    if (Mode < 3.5 && HasAuraWave > 0.5) {
+        float4 wave = AuraWaveTex.SampleLevel(LinearClamp, uv, 0);
+        col = wave.rgb + col * saturate(1.0 - wave.a);
     }
 
     // Premultiplied 3D Carrier Stage (CD / Vinyl / Gramophone / Cassette)
