@@ -140,12 +140,21 @@
                         </Border>
                     </Grid>
 
-                    <!-- Middle Row: Active Lyric Line -->
-                    <TextBlock x:Name="IslandLyricText" Grid.Row="1"
-                               Text="♪ 沉浸音乐时刻"
-                               FontSize="12.5" FontWeight="SemiBold" Foreground="#F4FFFFFF"
-                               HorizontalAlignment="Center" VerticalAlignment="Center"
-                               TextTrimming="CharacterEllipsis"/>
+                    <!-- Middle Row: Active Lyric Line (Dual-Layer Apple Dynamic Island Spring-Flip Stage) -->
+                    <Grid x:Name="IslandLyricStageHost" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Stretch" Height="28">
+                        <TextBlock x:Name="IslandLyricPrevText"
+                                   Text=""
+                                   Opacity="0"
+                                   IsHitTestVisible="False"
+                                   FontSize="12.5" FontWeight="SemiBold" Foreground="#C8FFFFFF"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis"/>
+                        <TextBlock x:Name="IslandLyricText"
+                                   Text="♪ 沉浸音乐时刻"
+                                   FontSize="13" FontWeight="Bold" Foreground="#FAFFFFFF"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis"/>
+                    </Grid>
 
                     <!-- Bottom Row: Progress + Transport Icons -->
                     <Grid Grid.Row="2" VerticalAlignment="Bottom">

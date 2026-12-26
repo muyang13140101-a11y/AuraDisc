@@ -33,7 +33,10 @@ public sealed partial class LyricsViewControl : UserControl
     {
         public int Offset { get; init; } // -4 .. +4 (0 = fixed center active slot)
         public Button Button { get; init; } = null!;
+        public StackPanel ContentStack { get; init; } = null!;
         public TextBlock Block { get; init; } = null!;
+        public TextBlock? SweepBlock { get; init; }
+        public InsetClip? SweepClip { get; set; }
         public TextBlock PronBlock { get; init; } = null!;
         public TextBlock TransBlock { get; init; } = null!;
         public Border BlurOverlay { get; init; } = null!;
@@ -60,6 +63,7 @@ public sealed partial class LyricsViewControl : UserControl
     private string _colorTheme = "auto";
     private string _scrollAnimMode = "spring";
     private string _activeAnimMode = "pop";
+    private bool _ambientImmersionMode;
     private Grid? _contextOverlay;
     private LiquidGlassControl? _contextCard;
     private StackPanel? _contextItemsPanel;
@@ -179,10 +183,11 @@ public sealed partial class LyricsViewControl : UserControl
 
             var textStack = new StackPanel { Spacing = 0 };
             Image? glyphHdrImg = null;
+            TextBlock? sweepTb = null;
             if (offset == 0)
             {
                 var mainHost = new Grid();
-                // Glow sits STRICTLY BEHIND the razor-sharp native DirectWrite TextBlock (with generous 36px margin so blur NEVER clips into a box!)
+                // Glow / Optical Rack-Focus sprite sits STRICTLY BEHIND the razor-sharp DirectWrite TextBlock (36px margin -> zero box!)
                 glyphHdrImg = new Image
                 {
                     Stretch = Stretch.None,
@@ -192,8 +197,24 @@ public sealed partial class LyricsViewControl : UserControl
                     IsHitTestVisible = false,
                     Visibility = Visibility.Collapsed,
                 };
+                // Progressive left-to-right sweep overlay TextBlock (clipped cleanly by Composition InsetClip in "sweep" mode!)
+                sweepTb = new TextBlock
+                {
+                    Text = "",
+                    FontSize = 19,
+                    FontFamily = new FontFamily(_fontFamilyName),
+                    FontWeight = FontWeights.Bold,
+                    Foreground = new SolidColorBrush(Colors.White),
+                    TextWrapping = TextWrapping.Wrap,
+                    TextAlignment = TextAlignment.Left,
+                    IsHitTestVisible = false,
+                    Visibility = Visibility.Collapsed,
+                };
+                ElementCompositionPreview.SetIsTranslationEnabled(glyphHdrImg, true);
+                ElementCompositionPreview.SetIsTranslationEnabled(sweepTb, true);
                 mainHost.Children.Add(glyphHdrImg);
                 mainHost.Children.Add(tb);
+                mainHost.Children.Add(sweepTb);
                 textStack.Children.Add(mainHost);
             }
             else
@@ -220,7 +241,7 @@ public sealed partial class LyricsViewControl : UserControl
                 Background = new SolidColorBrush(Colors.Transparent),
                 BorderThickness = new Thickness(0),
                 Padding = new Thickness(4, 3, 6, 3),
-                MinHeight = 30,
+                MinHeight = 32,
                 CornerRadius = new CornerRadius(10),
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Left,
@@ -233,15 +254,20 @@ public sealed partial class LyricsViewControl : UserControl
             btn.Resources["ButtonBorderBrushPointerOver"] = new SolidColorBrush(Colors.Transparent);
             btn.Resources["ButtonBorderBrushPressed"] = new SolidColorBrush(Colors.Transparent);
 
-            // CRITICAL: Enable Composition Translation on both Button & TextBlock so animations NEVER overwrite StackPanel's layout Visual.Offset!
+            // CRITICAL: Separate Composition Translation channels!
+            // - `btn` handles Active-Line Presentation (`Scale`, `Opacity`, `Translation` micro-lift/sweep)
+            // - `textStack` handles Staggered Scroll Choreography (`Translation.X`, `Translation.Y`) on main + pron + trans + glow together!
             ElementCompositionPreview.SetIsTranslationEnabled(btn, true);
+            ElementCompositionPreview.SetIsTranslationEnabled(textStack, true);
             ElementCompositionPreview.SetIsTranslationEnabled(tb, true);
 
             var slot = new LyricSlot
             {
                 Offset = offset,
                 Button = btn,
+                ContentStack = textStack,
                 Block = tb,
+                SweepBlock = sweepTb,
                 PronBlock = pronTb,
                 TransBlock = transTb,
                 BlurOverlay = blurOverlay,
@@ -405,8 +431,33 @@ public sealed partial class LyricsViewControl : UserControl
     private FontFamily BuildCompositeFontFamily()
         => new($"{_latinFontName}, {_fontFamilyName}");
 
+    public void SetAmbientImmersionMode(bool immersive)
+    {
+        if (_ambientImmersionMode == immersive) return;
+        _ambientImmersionMode = immersive;
+        double spacing = immersive ? 16.0 : 12.0;
+        if (LyricsUpperStack != null)
+        {
+            LyricsUpperStack.Spacing = spacing;
+            LyricsUpperStack.Margin = new Thickness(0, 0, 0, spacing);
+        }
+        if (LyricsLowerStack != null)
+        {
+            LyricsLowerStack.Spacing = spacing;
+            LyricsLowerStack.Margin = new Thickness(0, spacing, 0, 0);
+        }
+        if (_lines.Count > 0)
+        {
+            int center = _manualScrollPaused ? _viewCenterIndex : _activeIndex;
+            RenderFixedWindow(Math.Max(0, center), stepDirection: 1);
+        }
+    }
+
     public void ApplyStyleOptions(string fontFamily, string colorTheme, string scrollAnim, string activeAnim, string latinFontFamily = "")
     {
+        bool animChanged = (!string.IsNullOrWhiteSpace(scrollAnim) && !string.Equals(_scrollAnimMode, scrollAnim, StringComparison.Ordinal))
+                        || (!string.IsNullOrWhiteSpace(activeAnim) && !string.Equals(_activeAnimMode, activeAnim, StringComparison.Ordinal));
+
         if (!string.IsNullOrWhiteSpace(fontFamily)) _fontFamilyName = fontFamily;
         if (!string.IsNullOrWhiteSpace(latinFontFamily)) _latinFontName = latinFontFamily;
         if (!string.IsNullOrWhiteSpace(colorTheme)) _colorTheme = colorTheme == "white" ? "auto" : colorTheme;
@@ -417,6 +468,7 @@ public sealed partial class LyricsViewControl : UserControl
         foreach (var slot in _slots)
         {
             slot.Block.FontFamily = ff;
+            if (slot.SweepBlock != null) slot.SweepBlock.FontFamily = ff;
             slot.PronBlock.FontFamily = ff;
             slot.TransBlock.FontFamily = ff;
         }
@@ -427,7 +479,8 @@ public sealed partial class LyricsViewControl : UserControl
         if (_lines.Count > 0)
         {
             int center = _manualScrollPaused ? _viewCenterIndex : _activeIndex;
-            RenderFixedWindow(Math.Max(0, center), stepDirection: 0);
+            // Play an immediate live demonstration scroll + active transition whenever user switches animation mode in Settings!
+            RenderFixedWindow(Math.Max(0, center), stepDirection: animChanged ? 1 : 0);
         }
     }
 
@@ -544,6 +597,7 @@ public sealed partial class LyricsViewControl : UserControl
         foreach (var slot in _slots)
         {
             slot.Block.TextAlignment = ta;
+            if (slot.SweepBlock != null) slot.SweepBlock.TextAlignment = ta;
             slot.PronBlock.TextAlignment = ta;
             slot.TransBlock.TextAlignment = ta;
             slot.Button.HorizontalContentAlignment = _textAlignmentMode == "justify" ? HorizontalAlignment.Stretch : ha;
@@ -724,6 +778,11 @@ public sealed partial class LyricsViewControl : UserControl
         foreach (var slot in _slots)
         {
             slot.Block.Text = string.Empty;
+            if (slot.SweepBlock != null)
+            {
+                slot.SweepBlock.Text = string.Empty;
+                slot.SweepBlock.Visibility = Visibility.Collapsed;
+            }
             slot.PronBlock.Text = string.Empty;
             slot.PronBlock.Visibility = Visibility.Collapsed;
             slot.TransBlock.Text = string.Empty;
@@ -848,6 +907,7 @@ public sealed partial class LyricsViewControl : UserControl
             {
                 var line = _lines[lineIdx];
                 slot.Block.Text = line.Text;
+                if (slot.SweepBlock != null) slot.SweepBlock.Text = line.Text;
                 if (ShouldShowPronunciation(line))
                 {
                     slot.PronBlock.Text = line.Pronunciation;
@@ -876,6 +936,7 @@ public sealed partial class LyricsViewControl : UserControl
             else
             {
                 slot.Block.Text = string.Empty;
+                if (slot.SweepBlock != null) slot.SweepBlock.Text = string.Empty;
                 slot.PronBlock.Text = string.Empty;
                 slot.PronBlock.Visibility = Visibility.Collapsed;
                 slot.TransBlock.Text = string.Empty;
@@ -887,91 +948,182 @@ public sealed partial class LyricsViewControl : UserControl
         }
     }
 
+    /// <summary>
+    /// Bakes an exact closed-form second-order `AtriumSpring` trajectory with an explicit pre-delay hold `[0 .. delayMs]`
+    /// directly into a DWM 120/144/240Hz `ScalarKeyFrameAnimation`.
+    /// Eliminates WinUI `SpringScalarAnimation.DelayTime`'s infamous 0-position flash & mid-delay backward jump!
+    /// </summary>
+    private static ScalarKeyFrameAnimation BakeDelayedSpringScalar(
+        Compositor comp,
+        float startVal,
+        float finalVal,
+        AtriumSpring spring,
+        double delayMs,
+        double springDurationMs)
+    {
+        double safeDelay = Math.Max(0.0, delayMs);
+        double totalMs = safeDelay + Math.Max(120.0, springDurationMs);
+        var kf = comp.CreateScalarKeyFrameAnimation();
+        kf.Duration = TimeSpan.FromMilliseconds(totalMs);
+
+        var linear = comp.CreateLinearEasingFunction();
+        kf.InsertKeyFrame(0.0f, startVal, linear);
+
+        float delayFrac = (float)(safeDelay / totalMs);
+        if (delayFrac > 0.002f)
+        {
+            kf.InsertKeyFrame(delayFrac, startVal, linear);
+        }
+
+        const int segments = 14;
+        float springSec = (float)(springDurationMs / 1000.0);
+        float stepSec = springSec / segments;
+        float x = startVal;
+        float v = 0f;
+
+        for (int i = 1; i <= segments; i++)
+        {
+            float x0 = x;
+            float v0 = v;
+            spring.Step(ref x, ref v, finalVal, stepSec);
+
+            float dx = x - x0;
+            CompositionEasingFunction easing;
+            if (MathF.Abs(dx) > 1e-4f)
+            {
+                float y1 = Math.Clamp((v0 * stepSec / 3f) / dx, -0.6f, 1.6f);
+                float y2 = Math.Clamp(1f - (v * stepSec / 3f) / dx, -0.6f, 1.6f);
+                easing = comp.CreateCubicBezierEasingFunction(new Vector2(1f / 3f, y1), new Vector2(2f / 3f, y2));
+            }
+            else
+            {
+                easing = linear;
+            }
+
+            float normT = delayFrac + (1.0f - delayFrac) * ((float)i / segments);
+            kf.InsertKeyFrame(Math.Clamp(normT, 0.001f, 0.999f), x, easing);
+        }
+        kf.InsertKeyFrame(1.0f, finalVal, linear);
+        return kf;
+    }
+
+    private float EstimatePhysicalRowTravelDip(LyricSlot slot)
+    {
+        double measured = slot.Button.ActualHeight;
+        if (measured < 28.0)
+        {
+            bool hasExtra = slot.TransBlock.Visibility == Visibility.Visible || slot.PronBlock.Visibility == Visibility.Visible;
+            measured = (hasExtra ? 56.0 : 38.0) * _responsiveScale * _userFontSizeScale;
+        }
+        double spacing = _ambientImmersionMode ? 16.0 : 12.0;
+        float travel = (float)Math.Clamp(measured + spacing, 44.0, 102.0);
+        if (_ambientImmersionMode) travel *= 1.18f;
+        return travel;
+    }
+
     private void AnimateSlotTextSlide(LyricSlot slot, int stepDirection)
     {
-        if (stepDirection == 0 || string.IsNullOrEmpty(slot.Block.Text)) return;
+        var contentVisual = ElementCompositionPreview.GetElementVisual(slot.ContentStack);
+        if (stepDirection == 0 || string.IsNullOrEmpty(slot.Block.Text))
+        {
+            contentVisual.StopAnimation("Translation.Y");
+            contentVisual.StopAnimation("Translation.X");
+            contentVisual.Properties.InsertVector3("Translation", Vector3.Zero);
+            return;
+        }
+
         try
         {
-            var textVisual = ElementCompositionPreview.GetElementVisual(slot.Block);
-            var comp = textVisual.Compositor;
+            var comp = contentVisual.Compositor;
             int dist = Math.Abs(slot.Offset);
-            int orderFromTop = slot.Offset + 4; // 0..8
-            float startY = stepDirection > 0 ? 24f : -24f;
+            // Directional wave index along scroll flow: top leads on upward scroll (`0..8`), bottom leads on reverse scroll (`8..0`)
+            int flowOrder = stepDirection > 0 ? (slot.Offset + 4) : (4 - slot.Offset);
+            float baseTravel = EstimatePhysicalRowTravelDip(slot);
+            float dirSign = stepDirection > 0 ? 1f : -1f;
 
             if (_scrollAnimMode == "snappy")
             {
-                // 极速直达: zero-delay crisp exponential settle (140ms)
-                var ease = comp.CreateCubicBezierEasingFunction(new Vector2(0.16f, 1.0f), new Vector2(0.30f, 1.0f));
+                // 极速直达: Zero-lag 145ms crisp studio monitor snap (zero bounce, zero stagger)
+                float startY = dirSign * baseTravel * 0.72f;
+                contentVisual.Properties.InsertVector3("Translation", new Vector3(0f, startY, 0f));
+                var ease = comp.CreateCubicBezierEasingFunction(new Vector2(0.10f, 1.0f), new Vector2(0.20f, 1.0f));
                 var kf = comp.CreateScalarKeyFrameAnimation();
-                kf.Duration = TimeSpan.FromMilliseconds(140);
-                kf.InsertKeyFrame(0.0f, startY * 0.65f);
+                kf.Duration = TimeSpan.FromMilliseconds(145);
+                kf.InsertKeyFrame(0.0f, startY);
                 kf.InsertKeyFrame(1.0f, 0.0f, ease);
-                textVisual.StartAnimation("Translation.Y", kf);
+                contentVisual.StartAnimation("Translation.Y", kf);
             }
             else if (_scrollAnimMode == "spring")
             {
-                // 苹果弹簧 (AMLL / Apple Music Staggered Spring Physics)
-                var spring = comp.CreateSpringScalarAnimation();
-                spring.InitialValue = startY * (1.0f + dist * 0.08f);
-                spring.FinalValue = 0f;
-                spring.DampingRatio = 0.72f;
-                spring.Period = TimeSpan.FromMilliseconds(118);
-                spring.DelayTime = TimeSpan.FromMilliseconds(dist * 26);
-                textVisual.StartAnimation("Translation.Y", spring);
+                // 苹果弹簧 (Apple Music / AMLL Signature Staggered Wave Spring):
+                // Authentic directional wave propagation (34ms per row) + progressive amplitude & physical elastic rebound!
+                float waveAmp = baseTravel * (0.98f + flowOrder * 0.045f);
+                float startY = dirSign * waveAmp;
+                double delayMs = flowOrder * 34.0;
+                contentVisual.Properties.InsertVector3("Translation", new Vector3(0f, startY, 0f));
+
+                var appleSpring = new AtriumSpring(Response: 0.44f, Damping: 0.68f);
+                var kfY = BakeDelayedSpringScalar(comp, startY, 0f, appleSpring, delayMs, 560.0);
+                contentVisual.StartAnimation("Translation.Y", kfY);
             }
             else if (_scrollAnimMode == "wave")
             {
-                // 涟漪波浪: AMLL ripple wave with staggered vertical crest + subtle horizontal sway
-                var ease = comp.CreateCubicBezierEasingFunction(new Vector2(0.20f, 1.0f), new Vector2(0.32f, 1.0f));
-                var kfY = comp.CreateScalarKeyFrameAnimation();
-                kfY.Duration = TimeSpan.FromMilliseconds(460);
-                kfY.DelayTime = TimeSpan.FromMilliseconds(dist * 38);
-                kfY.InsertKeyFrame(0.0f, startY * 1.25f);
-                kfY.InsertKeyFrame(0.62f, -startY * 0.14f, ease);
-                kfY.InsertKeyFrame(1.0f, 0.0f, ease);
-                textVisual.StartAnimation("Translation.Y", kfY);
+                // 涟漪波浪: Pronounced S-curve fluid ripple with 42ms stagger + unmistakable ±18 DIP horizontal sinusoidal wave!
+                float startY = dirSign * baseTravel * 1.18f;
+                double delayMs = flowOrder * 42.0;
+                float swayDir = (slot.Offset % 2 == 0 ? 1f : -1f);
+                float startX = swayDir * (dist == 0 ? 11f : 18f);
+                contentVisual.Properties.InsertVector3("Translation", new Vector3(startX, startY, 0f));
 
+                var rippleSpring = new AtriumSpring(Response: 0.50f, Damping: 0.64f);
+                var kfY = BakeDelayedSpringScalar(comp, startY, 0f, rippleSpring, delayMs, 640.0);
+                contentVisual.StartAnimation("Translation.Y", kfY);
+
+                double totalXMs = delayMs + 620.0;
+                float dFrac = (float)(delayMs / totalXMs);
+                var ease = comp.CreateCubicBezierEasingFunction(new Vector2(0.22f, 1.0f), new Vector2(0.36f, 1.0f));
+                var linear = comp.CreateLinearEasingFunction();
                 var kfX = comp.CreateScalarKeyFrameAnimation();
-                kfX.Duration = TimeSpan.FromMilliseconds(460);
-                kfX.DelayTime = TimeSpan.FromMilliseconds(dist * 38);
-                float sway = (slot.Offset % 2 == 0 ? 1f : -1f) * (dist == 0 ? 4f : 7f);
-                kfX.InsertKeyFrame(0.0f, sway);
-                kfX.InsertKeyFrame(0.55f, -sway * 0.35f, ease);
+                kfX.Duration = TimeSpan.FromMilliseconds(totalXMs);
+                kfX.InsertKeyFrame(0.0f, startX, linear);
+                if (dFrac > 0.002f) kfX.InsertKeyFrame(dFrac, startX, linear);
+                kfX.InsertKeyFrame(dFrac + (1f - dFrac) * 0.48f, -startX * 0.52f, ease);
+                kfX.InsertKeyFrame(dFrac + (1f - dFrac) * 0.78f, startX * 0.16f, ease);
                 kfX.InsertKeyFrame(1.0f, 0.0f, ease);
-                textVisual.StartAnimation("Translation.X", kfX);
+                contentVisual.StartAnimation("Translation.X", kfX);
             }
             else if (_scrollAnimMode == "cascade")
             {
-                // 瀑布落差: top-to-bottom sequential relay cascade with elastic landing
-                var spring = comp.CreateSpringScalarAnimation();
-                spring.InitialValue = startY * 1.35f;
-                spring.FinalValue = 0f;
-                spring.DampingRatio = 0.78f;
-                spring.Period = TimeSpan.FromMilliseconds(130);
-                int cascadeIdx = stepDirection > 0 ? orderFromTop : (8 - orderFromTop);
-                spring.DelayTime = TimeSpan.FromMilliseconds(cascadeIdx * 32);
-                textVisual.StartAnimation("Translation.Y", spring);
+                // 瀑布落差: Dramatic sequential domino relay (54ms per row!) with deep 1.38x travel & lively elastic landing
+                float startY = dirSign * baseTravel * 1.38f;
+                double delayMs = flowOrder * 54.0;
+                contentVisual.Properties.InsertVector3("Translation", new Vector3(0f, startY, 0f));
+
+                var cascadeSpring = new AtriumSpring(Response: 0.48f, Damping: 0.61f);
+                var kfY = BakeDelayedSpringScalar(comp, startY, 0f, cascadeSpring, delayMs, 650.0);
+                contentVisual.StartAnimation("Translation.Y", kfY);
             }
             else if (_scrollAnimMode == "float")
             {
-                // 云端漂浮: weightless low-stiffness float with long serene settle
-                var spring = comp.CreateSpringScalarAnimation();
-                spring.InitialValue = startY * 1.45f;
-                spring.FinalValue = 0f;
-                spring.DampingRatio = 0.88f;
-                spring.Period = TimeSpan.FromMilliseconds(185);
-                spring.DelayTime = TimeSpan.FromMilliseconds(dist * 22);
-                textVisual.StartAnimation("Translation.Y", spring);
+                // 云端漂浮: Weightless zero-gravity radial drift (center-outward 30ms bloom, slow 820ms airy settle)
+                float startY = dirSign * baseTravel * 1.28f;
+                double delayMs = dist * 30.0;
+                contentVisual.Properties.InsertVector3("Translation", new Vector3(0f, startY, 0f));
+
+                var floatSpring = new AtriumSpring(Response: 0.74f, Damping: 0.86f);
+                var kfY = BakeDelayedSpringScalar(comp, startY, 0f, floatSpring, delayMs, 820.0);
+                contentVisual.StartAnimation("Translation.Y", kfY);
             }
-            else // "silk" (丝绸缓动: Apple Music critically-damped silk glide)
+            else // "silk" (丝绸缓动: Unified zero-overshoot luxury quintic glide — zero bounce, calm unison motion)
             {
-                var ease = comp.CreateCubicBezierEasingFunction(new Vector2(0.16f, 1.0f), new Vector2(0.30f, 1.0f));
+                float startY = dirSign * baseTravel * 1.04f;
+                contentVisual.Properties.InsertVector3("Translation", new Vector3(0f, startY, 0f));
+                var silkEase = comp.CreateCubicBezierEasingFunction(new Vector2(0.16f, 1.0f), new Vector2(0.22f, 1.0f));
                 var kf = comp.CreateScalarKeyFrameAnimation();
-                kf.Duration = TimeSpan.FromMilliseconds(460);
-                kf.DelayTime = TimeSpan.FromMilliseconds(dist * 16);
-                kf.InsertKeyFrame(0.0f, startY * 1.1f);
-                kf.InsertKeyFrame(1.0f, 0.0f, ease);
-                textVisual.StartAnimation("Translation.Y", kf);
+                kf.Duration = TimeSpan.FromMilliseconds(560);
+                kf.InsertKeyFrame(0.0f, startY);
+                kf.InsertKeyFrame(1.0f, 0.0f, silkEase);
+                contentVisual.StartAnimation("Translation.Y", kf);
             }
         }
         catch { }
@@ -1011,6 +1163,7 @@ public sealed partial class LyricsViewControl : UserControl
     {
         int dist = Math.Abs(slot.Offset);
         bool hasText = !string.IsNullOrEmpty(slot.Block.Text);
+        bool cinemaFocusMode = _activeAnimMode == "focus";
 
         float targetScale;
         float targetOpacity;
@@ -1020,43 +1173,43 @@ public sealed partial class LyricsViewControl : UserControl
 
         if (dist == 0)
         {
-            // Keep resting Scale at EXACT 1.0f so DirectWrite glyphs remain 100% pixel-snapped razor-sharp (Apple Music clarity)!
+            // Keep resting Scale at EXACT 1.0f so DirectWrite glyphs settle 100% pixel-snapped razor-sharp!
             targetScale = 1.0f;
             targetOpacity = hasText ? 1.0f : 0.0f;
             targetBlur = 0.0f;
-            fontSize = 24.5;
-            weight = FontWeights.Bold;
+            fontSize = _ambientImmersionMode ? 28.0 : 25.8;
+            weight = FontWeights.ExtraBold;
         }
         else if (dist == 1)
         {
             targetScale = 1.0f;
-            targetOpacity = hasText ? 0.62f : 0.0f;
+            targetOpacity = hasText ? (cinemaFocusMode ? 0.34f : 0.46f) : 0.0f;
             targetBlur = 0.0f;
-            fontSize = 19.5;
+            fontSize = _ambientImmersionMode ? 20.0 : 19.0;
             weight = FontWeights.SemiBold;
         }
         else if (dist == 2)
         {
             targetScale = 1.0f;
-            targetOpacity = hasText ? 0.38f : 0.0f;
+            targetOpacity = hasText ? (cinemaFocusMode ? 0.19f : 0.28f) : 0.0f;
             targetBlur = 0.0f;
-            fontSize = 18.0;
+            fontSize = 17.6;
             weight = FontWeights.SemiBold;
         }
         else if (dist == 3)
         {
             targetScale = 1.0f;
-            targetOpacity = hasText ? 0.20f : 0.0f;
+            targetOpacity = hasText ? (cinemaFocusMode ? 0.10f : 0.15f) : 0.0f;
             targetBlur = 0.0f;
-            fontSize = 16.8;
+            fontSize = 16.4;
             weight = FontWeights.Normal;
         }
         else
         {
             targetScale = 1.0f;
-            targetOpacity = hasText ? 0.09f : 0.0f;
+            targetOpacity = hasText ? (cinemaFocusMode ? 0.05f : 0.07f) : 0.0f;
             targetBlur = 0.0f;
-            fontSize = 15.8;
+            fontSize = 15.4;
             weight = FontWeights.Normal;
         }
 
@@ -1065,26 +1218,24 @@ public sealed partial class LyricsViewControl : UserControl
         slot.Block.FontSize = scaledMain;
         slot.Block.FontWeight = weight;
         slot.Block.Foreground = new SolidColorBrush(mainColor);
-        // ALWAYS keep native DirectWrite TextBlock visible at full clarity!
         slot.Block.Opacity = 1.0;
 
-        slot.PronBlock.FontSize = Math.Round(scaledMain * 0.56, 1);
-        slot.PronBlock.Foreground = new SolidColorBrush(Color.FromArgb(dist == 0 ? (byte)215 : (byte)175, mainColor.R, mainColor.G, mainColor.B));
-
-        slot.TransBlock.FontSize = Math.Round(scaledMain * 0.68, 1);
-        slot.TransBlock.Foreground = new SolidColorBrush(Color.FromArgb(dist == 0 ? (byte)232 : (byte)195, mainColor.R, mainColor.G, mainColor.B));
-
-        // Only render optional behind-glyph soft halo when user explicitly selects "glow" mode;
-        // native DirectWrite TextBlock always stays on top at 100% sharpness with ZERO rectangular box!
-        if (dist == 0 && _activeAnimMode == "glow" && hasText && slot.GlyphHdrImage != null)
+        if (slot.SweepBlock != null)
         {
-            slot.GlyphHdrImage.Visibility = Visibility.Visible;
-            RenderPerGlyphHdrGlow(slot, mainColor);
+            slot.SweepBlock.FontSize = scaledMain;
+            slot.SweepBlock.FontWeight = weight;
+            slot.SweepBlock.Foreground = new SolidColorBrush(mainColor);
+            if (_activeAnimMode != "sweep" || !animateTransition || !hasText)
+            {
+                slot.SweepBlock.Visibility = Visibility.Collapsed;
+            }
         }
-        else if (slot.GlyphHdrImage != null)
-        {
-            slot.GlyphHdrImage.Visibility = Visibility.Collapsed;
-        }
+
+        slot.PronBlock.FontSize = Math.Round(scaledMain * 0.55, 1);
+        slot.PronBlock.Foreground = new SolidColorBrush(Color.FromArgb(dist == 0 ? (byte)222 : (byte)165, mainColor.R, mainColor.G, mainColor.B));
+
+        slot.TransBlock.FontSize = Math.Round(scaledMain * 0.67, 1);
+        slot.TransBlock.Foreground = new SolidColorBrush(Color.FromArgb(dist == 0 ? (byte)238 : (byte)185, mainColor.R, mainColor.G, mainColor.B));
 
         if (slot.BlurProps != null)
         {
@@ -1092,113 +1243,288 @@ public sealed partial class LyricsViewControl : UserControl
         }
 
         var visual = ElementCompositionPreview.GetElementVisual(slot.Button);
+        var blockVisual = ElementCompositionPreview.GetElementVisual(slot.Block);
         var compositor = visual.Compositor;
-        float centerX = _textAlignmentMode == "center" ? (float)(slot.Button.ActualWidth * 0.5)
-                      : (_textAlignmentMode == "right" ? (float)slot.Button.ActualWidth : 0f);
-        visual.CenterPoint = new Vector3(centerX, 18f, 0f);
+        float btnW = (float)(slot.Button.ActualWidth > 20 ? slot.Button.ActualWidth : (LyricsViewport?.ActualWidth ?? 420));
+        float btnH = (float)(slot.Button.ActualHeight > 16 ? slot.Button.ActualHeight : 38.0);
+        float centerX = _textAlignmentMode == "center" ? btnW * 0.5f
+                      : (_textAlignmentMode == "right" ? btnW : 0f);
+        visual.CenterPoint = new Vector3(centerX, btnH * 0.45f, 0f);
+        blockVisual.CenterPoint = new Vector3(centerX, 18f, 0f);
+
+        // Stop any continuous loop animations from prior active modes (e.g. "pulse" or "glow" breathing)
+        visual.StopAnimation("Scale");
+        visual.StopAnimation("Translation.X");
+        visual.StopAnimation("Translation.Y");
+        blockVisual.StopAnimation("Opacity");
+        blockVisual.StopAnimation("Scale");
+        blockVisual.Scale = Vector3.One;
+        blockVisual.Opacity = 1.0f;
+
+        // Configure behind-glyph Win2D optical sprite (`glow` halo, `focus` lens defocus, `pop` arrival flash, or Ambient halo)
+        bool wantOpticalSprite = dist == 0 && hasText && slot.GlyphHdrImage != null
+            && (_activeAnimMode == "glow" || _activeAnimMode == "focus" || _activeAnimMode == "pop" || _ambientImmersionMode);
+        if (wantOpticalSprite && slot.GlyphHdrImage != null)
+        {
+            float blurRadius = _activeAnimMode == "focus" ? 10.5f : (_activeAnimMode == "glow" ? 8.5f : 6.2f);
+            slot.GlyphHdrImage.Visibility = Visibility.Visible;
+            RenderPerGlyphHdrGlow(slot, mainColor, blurRadius);
+            var hdrVis = ElementCompositionPreview.GetElementVisual(slot.GlyphHdrImage);
+            hdrVis.CenterPoint = new Vector3(centerX + 36f, 52f, 0f);
+            hdrVis.StopAnimation("Opacity");
+            hdrVis.StopAnimation("Scale");
+
+            if (!animateTransition)
+            {
+                hdrVis.Scale = Vector3.One;
+                hdrVis.Opacity = _activeAnimMode == "glow" ? 1.0f : (_ambientImmersionMode ? 0.45f : 0.0f);
+            }
+        }
+        else if (slot.GlyphHdrImage != null)
+        {
+            slot.GlyphHdrImage.Visibility = Visibility.Collapsed;
+        }
 
         if (!animateTransition)
         {
             visual.Scale = new Vector3(targetScale, targetScale, 1.0f);
             visual.Opacity = targetOpacity;
             visual.Properties.InsertVector3("Translation", Vector3.Zero);
+            AnimateSlotTextSlide(slot, 0);
             return;
         }
 
+        // 1. Run staggered scroll wave on `slot.ContentStack` (carries main text + romaji + translation + halo together!)
         AnimateSlotTextSlide(slot, stepDirection);
 
-        var smoothEase = compositor.CreateCubicBezierEasingFunction(new Vector2(0.18f, 1.0f), new Vector2(0.32f, 1.0f));
-        if (dist == 0 && _activeAnimMode == "pop" && hasText)
-        {
-            // 弹性浮现: Apple Music spring pop (0.94 -> elastic overshoot -> crisp 1.00) + subtle upward lift
-            var scaleAnim = compositor.CreateSpringVector3Animation();
-            scaleAnim.Target = "Scale";
-            scaleAnim.InitialValue = new Vector3(0.94f, 0.94f, 1.0f);
-            scaleAnim.FinalValue = new Vector3(1.0f, 1.0f, 1.0f);
-            scaleAnim.DampingRatio = 0.62f;
-            scaleAnim.Period = TimeSpan.FromMilliseconds(105);
-            visual.StartAnimation("Scale", scaleAnim);
+        var smoothEase = compositor.CreateCubicBezierEasingFunction(new Vector2(0.18f, 1.0f), new Vector2(0.30f, 1.0f));
+        var linear = compositor.CreateLinearEasingFunction();
 
-            var liftAnim = compositor.CreateSpringScalarAnimation();
-            liftAnim.InitialValue = 7.0f;
-            liftAnim.FinalValue = 0.0f;
-            liftAnim.DampingRatio = 0.72f;
-            liftAnim.Period = TimeSpan.FromMilliseconds(115);
-            visual.StartAnimation("Translation.Y", liftAnim);
-        }
-        else if (dist == 0 && _activeAnimMode == "pulse" && hasText)
+        // 2. Outgoing previous-active line (`slot.Offset == -stepDirection`): smoothly recede in scale & brightness
+        //    instead of snapping instantaneously from 26pt to 19pt!
+        bool isOutgoingPrevActive = stepDirection != 0 && slot.Offset == -Math.Sign(stepDirection) && hasText;
+        if (isOutgoingPrevActive)
         {
-            // 节拍脉动: dual-beat rhythmic heartbeat scale settling cleanly at 1.00
-            var scaleAnim = compositor.CreateVector3KeyFrameAnimation();
-            scaleAnim.Duration = TimeSpan.FromMilliseconds(560);
-            scaleAnim.InsertKeyFrame(0.0f, new Vector3(0.95f, 0.95f, 1.0f));
-            scaleAnim.InsertKeyFrame(0.30f, new Vector3(1.055f, 1.055f, 1.0f), smoothEase);
-            scaleAnim.InsertKeyFrame(0.55f, new Vector3(0.985f, 0.985f, 1.0f), smoothEase);
-            scaleAnim.InsertKeyFrame(0.78f, new Vector3(1.022f, 1.022f, 1.0f), smoothEase);
-            scaleAnim.InsertKeyFrame(1.0f, new Vector3(1.0f, 1.0f, 1.0f), smoothEase);
-            visual.StartAnimation("Scale", scaleAnim);
-        }
-        else if (dist == 0 && _activeAnimMode == "focus" && hasText)
-        {
-            // 电影景深: fast cinema autofocus snap from soft depth plane into razor focus
-            var cinemaEase = compositor.CreateCubicBezierEasingFunction(new Vector2(0.12f, 0.98f), new Vector2(0.24f, 1.0f));
-            var scaleAnim = compositor.CreateVector3KeyFrameAnimation();
-            scaleAnim.Duration = TimeSpan.FromMilliseconds(380);
-            scaleAnim.InsertKeyFrame(0.0f, new Vector3(0.91f, 0.91f, 1.0f));
-            scaleAnim.InsertKeyFrame(1.0f, new Vector3(1.0f, 1.0f, 1.0f), cinemaEase);
-            visual.StartAnimation("Scale", scaleAnim);
-        }
-        else
-        {
-            visual.Scale = new Vector3(1.0f, 1.0f, 1.0f);
+            var recedeScale = compositor.CreateVector3KeyFrameAnimation();
+            recedeScale.Duration = TimeSpan.FromMilliseconds(380);
+            recedeScale.InsertKeyFrame(0.0f, new Vector3(1.16f, 1.16f, 1.0f), linear);
+            recedeScale.InsertKeyFrame(1.0f, Vector3.One, smoothEase);
+            visual.StartAnimation("Scale", recedeScale);
+
+            var recedeOp = compositor.CreateScalarKeyFrameAnimation();
+            recedeOp.Duration = TimeSpan.FromMilliseconds(380);
+            recedeOp.InsertKeyFrame(0.0f, 0.94f, linear);
+            recedeOp.InsertKeyFrame(1.0f, targetOpacity, smoothEase);
+            visual.StartAnimation("Opacity", recedeOp);
+            visual.Properties.InsertVector3("Translation", Vector3.Zero);
+            return;
         }
 
-        if (dist == 0 && _activeAnimMode == "sweep" && hasText)
-        {
-            // 流光扫入: horizontal light-beam glide-in with crisp settle (using Translation.X!)
-            var sweepSlide = compositor.CreateScalarKeyFrameAnimation();
-            sweepSlide.Duration = TimeSpan.FromMilliseconds(420);
-            sweepSlide.InsertKeyFrame(0.0f, -20.0f);
-            sweepSlide.InsertKeyFrame(1.0f, 0.0f, smoothEase);
-            visual.StartAnimation("Translation.X", sweepSlide);
-        }
-        else if (dist == 0)
+        // 3. Center Active-Line Presentation Choreography (6 unmistakably distinct signature styles!)
+        if (dist == 0 && hasText)
         {
             visual.Properties.InsertVector3("Translation", Vector3.Zero);
+
+            if (_activeAnimMode == "pop")
+            {
+                // 弹性浮现: Bold Apple Music spring surge (0.83 -> ~1.06 overshoot -> razor-sharp 1.00) + upward lift + arrival flash!
+                var popSpring = new AtriumSpring(Response: 0.42f, Damping: 0.56f);
+                var scaleVec = compositor.CreateVector3KeyFrameAnimation();
+                scaleVec.Duration = TimeSpan.FromMilliseconds(560);
+                float x = 0.83f, v = 0f;
+                scaleVec.InsertKeyFrame(0f, new Vector3(x, x, 1f), linear);
+                for (int i = 1; i <= 14; i++)
+                {
+                    popSpring.Step(ref x, ref v, 1.0f, 0.56f / 14f);
+                    scaleVec.InsertKeyFrame(i / 14f, new Vector3(x, x, 1f), smoothEase);
+                }
+                scaleVec.InsertKeyFrame(1f, Vector3.One, linear);
+                visual.StartAnimation("Scale", scaleVec);
+
+                var liftKf = BakeDelayedSpringScalar(compositor, 14.0f, 0.0f, new AtriumSpring(0.40f, 0.68f), 0.0, 520.0);
+                visual.StartAnimation("Translation.Y", liftKf);
+
+                var opKf = compositor.CreateScalarKeyFrameAnimation();
+                opKf.Duration = TimeSpan.FromMilliseconds(320);
+                opKf.InsertKeyFrame(0.0f, 0.32f, linear);
+                opKf.InsertKeyFrame(1.0f, 1.0f, smoothEase);
+                visual.StartAnimation("Opacity", opKf);
+
+                if (slot.GlyphHdrImage != null)
+                {
+                    var hdrVis = ElementCompositionPreview.GetElementVisual(slot.GlyphHdrImage);
+                    float endHalo = _ambientImmersionMode ? 0.45f : 0.0f;
+                    var flash = compositor.CreateScalarKeyFrameAnimation();
+                    flash.Duration = TimeSpan.FromMilliseconds(540);
+                    flash.InsertKeyFrame(0.0f, 0.0f, linear);
+                    flash.InsertKeyFrame(0.28f, 0.85f, smoothEase);
+                    flash.InsertKeyFrame(1.0f, endHalo, smoothEase);
+                    hdrVis.StartAnimation("Opacity", flash);
+                }
+            }
+            else if (_activeAnimMode == "glow")
+            {
+                // 流光微晕: Luminous cover-accented HDR bloom surge + continuous organic breathing aura!
+                var scaleAnim = compositor.CreateVector3KeyFrameAnimation();
+                scaleAnim.Duration = TimeSpan.FromMilliseconds(520);
+                scaleAnim.InsertKeyFrame(0.0f, new Vector3(0.92f, 0.92f, 1.0f), linear);
+                scaleAnim.InsertKeyFrame(0.55f, new Vector3(1.03f, 1.03f, 1.0f), smoothEase);
+                scaleAnim.InsertKeyFrame(1.0f, Vector3.One, smoothEase);
+                visual.StartAnimation("Scale", scaleAnim);
+
+                var opKf = compositor.CreateScalarKeyFrameAnimation();
+                opKf.Duration = TimeSpan.FromMilliseconds(460);
+                opKf.InsertKeyFrame(0.0f, 0.35f, linear);
+                opKf.InsertKeyFrame(1.0f, 1.0f, smoothEase);
+                visual.StartAnimation("Opacity", opKf);
+
+                if (slot.GlyphHdrImage != null)
+                {
+                    var hdrVis = ElementCompositionPreview.GetElementVisual(slot.GlyphHdrImage);
+                    var breatheOp = compositor.CreateScalarKeyFrameAnimation();
+                    breatheOp.Duration = TimeSpan.FromMilliseconds(1800);
+                    breatheOp.IterationBehavior = AnimationIterationBehavior.Forever;
+                    breatheOp.InsertKeyFrame(0.0f, 0.55f, smoothEase);
+                    breatheOp.InsertKeyFrame(0.50f, 1.0f, smoothEase);
+                    breatheOp.InsertKeyFrame(1.0f, 0.55f, smoothEase);
+                    hdrVis.StartAnimation("Opacity", breatheOp);
+
+                    var breatheScale = compositor.CreateVector3KeyFrameAnimation();
+                    breatheScale.Duration = TimeSpan.FromMilliseconds(1800);
+                    breatheScale.IterationBehavior = AnimationIterationBehavior.Forever;
+                    breatheScale.InsertKeyFrame(0.0f, new Vector3(0.99f, 0.99f, 1f), smoothEase);
+                    breatheScale.InsertKeyFrame(0.50f, new Vector3(1.045f, 1.045f, 1f), smoothEase);
+                    breatheScale.InsertKeyFrame(1.0f, new Vector3(0.99f, 0.99f, 1f), smoothEase);
+                    hdrVis.StartAnimation("Scale", breatheScale);
+                }
+            }
+            else if (_activeAnimMode == "sweep")
+            {
+                // 流光扫入: Progressive left-to-right karaoke vocal light-fill + crisp horizontal glide!
+                visual.Scale = Vector3.One;
+                visual.Opacity = 1.0f;
+
+                var sweepSlide = compositor.CreateScalarKeyFrameAnimation();
+                sweepSlide.Duration = TimeSpan.FromMilliseconds(460);
+                sweepSlide.InsertKeyFrame(0.0f, -26.0f, linear);
+                sweepSlide.InsertKeyFrame(1.0f, 0.0f, smoothEase);
+                visual.StartAnimation("Translation.X", sweepSlide);
+
+                if (slot.SweepBlock != null)
+                {
+                    slot.SweepBlock.Visibility = Visibility.Visible;
+                    var sweepVis = ElementCompositionPreview.GetElementVisual(slot.SweepBlock);
+                    slot.SweepClip ??= compositor.CreateInsetClip();
+                    sweepVis.Clip = slot.SweepClip;
+
+                    // Dim base text to 0.28 while full-brightness SweepBlock progressively wipes from left to right!
+                    var baseReveal = compositor.CreateScalarKeyFrameAnimation();
+                    baseReveal.Duration = TimeSpan.FromMilliseconds(720);
+                    baseReveal.InsertKeyFrame(0.0f, 0.26f, linear);
+                    baseReveal.InsertKeyFrame(0.78f, 0.34f, linear);
+                    baseReveal.InsertKeyFrame(1.0f, 1.0f, smoothEase);
+                    blockVisual.StartAnimation("Opacity", baseReveal);
+
+                    float clipSpan = Math.Max(220f, btnW);
+                    slot.SweepClip.LeftInset = 0f;
+                    slot.SweepClip.TopInset = -8f;
+                    slot.SweepClip.BottomInset = -8f;
+
+                    var wipeAnim = compositor.CreateScalarKeyFrameAnimation();
+                    wipeAnim.Duration = TimeSpan.FromMilliseconds(680);
+                    wipeAnim.InsertKeyFrame(0.0f, clipSpan, linear);
+                    wipeAnim.InsertKeyFrame(1.0f, 0.0f, smoothEase);
+                    slot.SweepClip.StartAnimation("RightInset", wipeAnim);
+                }
+            }
+            else if (_activeAnimMode == "pulse")
+            {
+                // 节拍脉动: Energetic double-beat punch on arrival (`visual.Scale`) + continuous rhythmic musical heartbeat (`blockVisual.Scale`)!
+                visual.Opacity = 1.0f;
+                var arrivalPulse = compositor.CreateVector3KeyFrameAnimation();
+                arrivalPulse.Duration = TimeSpan.FromMilliseconds(640);
+                arrivalPulse.InsertKeyFrame(0.0f, new Vector3(0.85f, 0.85f, 1.0f), linear);
+                arrivalPulse.InsertKeyFrame(0.28f, new Vector3(1.085f, 1.085f, 1.0f), smoothEase);
+                arrivalPulse.InsertKeyFrame(0.52f, new Vector3(0.975f, 0.975f, 1.0f), smoothEase);
+                arrivalPulse.InsertKeyFrame(0.76f, new Vector3(1.042f, 1.042f, 1.0f), smoothEase);
+                arrivalPulse.InsertKeyFrame(1.0f, Vector3.One, smoothEase);
+                visual.StartAnimation("Scale", arrivalPulse);
+
+                var beatLoop = compositor.CreateVector3KeyFrameAnimation();
+                beatLoop.Duration = TimeSpan.FromMilliseconds(960);
+                beatLoop.DelayTime = TimeSpan.FromMilliseconds(640);
+                beatLoop.IterationBehavior = AnimationIterationBehavior.Forever;
+                beatLoop.InsertKeyFrame(0.0f, Vector3.One, linear);
+                beatLoop.InsertKeyFrame(0.24f, new Vector3(1.028f, 1.028f, 1.0f), smoothEase);
+                beatLoop.InsertKeyFrame(0.46f, new Vector3(0.994f, 0.994f, 1.0f), smoothEase);
+                beatLoop.InsertKeyFrame(0.68f, new Vector3(1.016f, 1.016f, 1.0f), smoothEase);
+                beatLoop.InsertKeyFrame(1.0f, Vector3.One, smoothEase);
+                blockVisual.StartAnimation("Scale", beatLoop);
+            }
+            else if (_activeAnimMode == "focus")
+            {
+                // 电影景深: True Optical Lens Rack-Focus!
+                // Defocused glyph blur sprite melts away (1.10 -> 1.00, Opacity 1 -> 0) as crisp DirectWrite glyphs snap into focus!
+                visual.Opacity = 1.0f;
+                var cinemaEase = compositor.CreateCubicBezierEasingFunction(new Vector2(0.12f, 0.98f), new Vector2(0.24f, 1.0f));
+
+                var focusScale = compositor.CreateVector3KeyFrameAnimation();
+                focusScale.Duration = TimeSpan.FromMilliseconds(480);
+                focusScale.InsertKeyFrame(0.0f, new Vector3(0.86f, 0.86f, 1.0f), linear);
+                focusScale.InsertKeyFrame(1.0f, Vector3.One, cinemaEase);
+                visual.StartAnimation("Scale", focusScale);
+
+                var sharpReveal = compositor.CreateScalarKeyFrameAnimation();
+                sharpReveal.Duration = TimeSpan.FromMilliseconds(460);
+                sharpReveal.InsertKeyFrame(0.0f, 0.06f, linear);
+                sharpReveal.InsertKeyFrame(0.35f, 0.45f, cinemaEase);
+                sharpReveal.InsertKeyFrame(1.0f, 1.0f, cinemaEase);
+                blockVisual.StartAnimation("Opacity", sharpReveal);
+
+                if (slot.GlyphHdrImage != null)
+                {
+                    var hdrVis = ElementCompositionPreview.GetElementVisual(slot.GlyphHdrImage);
+                    float endHalo = _ambientImmersionMode ? 0.40f : 0.0f;
+                    var defocusFade = compositor.CreateScalarKeyFrameAnimation();
+                    defocusFade.Duration = TimeSpan.FromMilliseconds(500);
+                    defocusFade.InsertKeyFrame(0.0f, 1.0f, linear);
+                    defocusFade.InsertKeyFrame(0.45f, 0.72f, cinemaEase);
+                    defocusFade.InsertKeyFrame(1.0f, endHalo, cinemaEase);
+                    hdrVis.StartAnimation("Opacity", defocusFade);
+
+                    var defocusScale = compositor.CreateVector3KeyFrameAnimation();
+                    defocusScale.Duration = TimeSpan.FromMilliseconds(500);
+                    defocusScale.InsertKeyFrame(0.0f, new Vector3(1.10f, 1.10f, 1f), linear);
+                    defocusScale.InsertKeyFrame(1.0f, Vector3.One, cinemaEase);
+                    hdrVis.StartAnimation("Scale", defocusScale);
+                }
+            }
+            else // "calm" (静谧渐变: Serene zero-bounce slow dissolve + gentle 5 DIP breath)
+            {
+                visual.Scale = Vector3.One;
+                var calmEase = compositor.CreateCubicBezierEasingFunction(new Vector2(0.25f, 0.1f), new Vector2(0.25f, 1.0f));
+                var opKf = compositor.CreateScalarKeyFrameAnimation();
+                opKf.Duration = TimeSpan.FromMilliseconds(660);
+                opKf.InsertKeyFrame(0.0f, 0.16f, linear);
+                opKf.InsertKeyFrame(1.0f, 1.0f, calmEase);
+                visual.StartAnimation("Opacity", opKf);
+
+                var gentleRise = compositor.CreateScalarKeyFrameAnimation();
+                gentleRise.Duration = TimeSpan.FromMilliseconds(660);
+                gentleRise.InsertKeyFrame(0.0f, 6.0f, linear);
+                gentleRise.InsertKeyFrame(1.0f, 0.0f, calmEase);
+                visual.StartAnimation("Translation.Y", gentleRise);
+            }
+            return;
         }
 
-        var opacityAnim = compositor.CreateScalarKeyFrameAnimation();
-        if (dist == 0 && _activeAnimMode == "glow" && hasText)
-        {
-            opacityAnim.Duration = TimeSpan.FromMilliseconds(560);
-            opacityAnim.InsertKeyFrame(0.0f, 0.55f);
-            opacityAnim.InsertKeyFrame(0.45f, 1.0f, smoothEase);
-            opacityAnim.InsertKeyFrame(1.0f, 1.0f, smoothEase);
-        }
-        else if (dist == 0 && _activeAnimMode == "sweep" && hasText)
-        {
-            opacityAnim.Duration = TimeSpan.FromMilliseconds(420);
-            opacityAnim.InsertKeyFrame(0.0f, 0.25f);
-            opacityAnim.InsertKeyFrame(1.0f, 1.0f, smoothEase);
-        }
-        else if (dist == 0 && _activeAnimMode == "focus" && hasText)
-        {
-            opacityAnim.Duration = TimeSpan.FromMilliseconds(380);
-            opacityAnim.InsertKeyFrame(0.0f, 0.35f);
-            opacityAnim.InsertKeyFrame(1.0f, 1.0f, smoothEase);
-        }
-        else if (dist == 0 && _activeAnimMode == "calm" && hasText)
-        {
-            opacityAnim.Duration = TimeSpan.FromMilliseconds(480);
-            opacityAnim.InsertKeyFrame(0.0f, 0.45f);
-            opacityAnim.InsertKeyFrame(1.0f, 1.0f, smoothEase);
-        }
-        else
-        {
-            opacityAnim.Duration = TimeSpan.FromMilliseconds(280);
-            opacityAnim.InsertKeyFrame(1.0f, targetOpacity, smoothEase);
-        }
-        visual.StartAnimation("Opacity", opacityAnim);
+        // 4. All other inactive slots (`dist >= 1`)
+        visual.Scale = Vector3.One;
+        visual.Properties.InsertVector3("Translation", Vector3.Zero);
+        var inactiveOp = compositor.CreateScalarKeyFrameAnimation();
+        inactiveOp.Duration = TimeSpan.FromMilliseconds(340);
+        inactiveOp.InsertKeyFrame(1.0f, targetOpacity, smoothEase);
+        visual.StartAnimation("Opacity", inactiveOp);
     }
 
     /// <summary>
@@ -1206,7 +1532,7 @@ public sealed partial class LyricsViewControl : UserControl
     /// Uses generous 36 DIP padding (> 3*sigma) so the blur NEVER clips into a rectangular box,
     /// while native DirectWrite TextBlock always renders razor-sharp foreground text on top.
     /// </summary>
-    private void RenderPerGlyphHdrGlow(LyricSlot slot, Color mainColor)
+    private void RenderPerGlyphHdrGlow(LyricSlot slot, Color mainColor, float blurSigma = 6.5f)
     {
         if (slot.GlyphHdrImage == null || ShareCardStudioEngine.IsExportingVideo) return;
         string text = slot.Block.Text;
@@ -1258,9 +1584,25 @@ public sealed partial class LyricsViewControl : UserControl
             using (var gds = glyphMaskRt.CreateDrawingSession())
             {
                 gds.Clear(Colors.Transparent);
-                Color glowTint = _isLightCover
-                    ? Color.FromArgb(64, mainColor.R, mainColor.G, mainColor.B)
-                    : Color.FromArgb(145, 255, 255, 255);
+                bool isFocusBlur = _activeAnimMode == "focus";
+                Color glowTint;
+                if (isFocusBlur)
+                {
+                    // Optical defocus sprite matches exact foreground glyph color so rack-focus crossfade is seamless!
+                    glowTint = Color.FromArgb(235, mainColor.R, mainColor.G, mainColor.B);
+                }
+                else if (_isLightCover)
+                {
+                    glowTint = Color.FromArgb(95, mainColor.R, mainColor.G, mainColor.B);
+                }
+                else
+                {
+                    // Subtle blend of pearl-white + dynamic album accent for lush luminous aura
+                    byte gr = (byte)Math.Clamp((int)(255 * 0.62 + _dynamicAccentColor.R * 0.38), 0, 255);
+                    byte gg = (byte)Math.Clamp((int)(255 * 0.62 + _dynamicAccentColor.G * 0.38), 0, 255);
+                    byte gb = (byte)Math.Clamp((int)(255 * 0.62 + _dynamicAccentColor.B * 0.38), 0, 255);
+                    glowTint = Color.FromArgb(185, gr, gg, gb);
+                }
                 gds.DrawTextLayout(layout, padX, padY, glowTint);
             }
 
@@ -1277,7 +1619,7 @@ public sealed partial class LyricsViewControl : UserControl
             using var softBloom = new GaussianBlurEffect
             {
                 Source = glyphMaskRt,
-                BlurAmount = _isLightCover ? 3.2f : 6.0f,
+                BlurAmount = _isLightCover && _activeAnimMode != "focus" ? Math.Min(4.2f, blurSigma) : blurSigma,
                 BorderMode = EffectBorderMode.Soft,
                 Optimization = EffectOptimization.Balanced,
             };

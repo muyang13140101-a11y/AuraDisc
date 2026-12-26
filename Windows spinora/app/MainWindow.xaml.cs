@@ -2,11 +2,13 @@ using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Effects;
 using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
@@ -216,6 +218,9 @@ public sealed partial class MainWindow : Window
     private TextBlock? _islandExpandedTitle;
     private TextBlock? _islandExpandedArtist;
     private TextBlock? _islandExpandedLyricText;
+    private TextBlock? _islandExpandedPrevLyricText;
+    private string _lastInAppCompactLyric = "";
+    private string _lastInAppExpandedLyric = "";
     private Image? _islandExpandedThumb;
     private ProgressBar? _islandExpandedProgress;
     private RotateTransform? _islandMiniCoverRotate;
@@ -542,6 +547,10 @@ public sealed partial class MainWindow : Window
         _islandExpandedTitle = root.FindName("IslandExpandedTitle") as TextBlock;
         _islandExpandedArtist = root.FindName("IslandExpandedArtist") as TextBlock;
         _islandExpandedLyricText = root.FindName("IslandExpandedLyricText") as TextBlock;
+        _islandExpandedPrevLyricText = root.FindName("IslandExpandedPrevLyricText") as TextBlock;
+        if (_islandCompactTrackText != null) ElementCompositionPreview.SetIsTranslationEnabled(_islandCompactTrackText, true);
+        if (_islandExpandedLyricText != null) ElementCompositionPreview.SetIsTranslationEnabled(_islandExpandedLyricText, true);
+        if (_islandExpandedPrevLyricText != null) ElementCompositionPreview.SetIsTranslationEnabled(_islandExpandedPrevLyricText, true);
         _islandExpandedThumb = root.FindName("IslandExpandedThumb") as Image;
         _islandExpandedProgress = root.FindName("IslandExpandedProgress") as ProgressBar;
         _islandMiniCoverRotate = root.FindName("IslandMiniCoverRotate") as RotateTransform;
@@ -1030,6 +1039,10 @@ public sealed partial class MainWindow : Window
                 {
                     appInst.UpdateIslandIfOpen(_currentTrackTitle, _currentTrackArtist, _isPlaying, _positionMs, _durationMs, TrackThumbImage?.Source, liveLyric);
                 }
+                if (_inAppIslandCapsule?.Visibility == Visibility.Visible)
+                {
+                    SyncInAppIslandData();
+                }
             }
         }
 
@@ -1465,6 +1478,7 @@ public sealed partial class MainWindow : Window
         _appWindow?.SetPresenter(AppWindowPresenterKind.FullScreen);
         AmbientScreensaverManager.SetWindowTopMost(WindowNative.GetWindowHandle(this), true);
         AmbientScreensaverManager.SetDisplayKeepAwake(true);
+        LyricsView?.SetAmbientImmersionMode(true);
         SetHudVisible(false);
         SetTopRightVisible(false);
     }
@@ -1475,6 +1489,7 @@ public sealed partial class MainWindow : Window
         _isAmbientLockMode = false;
         AmbientScreensaverManager.SetDisplayKeepAwake(false);
         AmbientScreensaverManager.SetWindowTopMost(WindowNative.GetWindowHandle(this), false);
+        LyricsView?.SetAmbientImmersionMode(false);
 
         if (!_wasFullScreenBeforeAmbient && _appWindow?.Presenter.Kind == AppWindowPresenterKind.FullScreen)
         {
@@ -1491,6 +1506,8 @@ public sealed partial class MainWindow : Window
     private void SetHudVisible(bool visible)
     {
         _hudHidden = !visible;
+        bool isFullScreenAmbient = !visible && (_isAmbientLockMode || _appWindow?.Presenter.Kind == AppWindowPresenterKind.FullScreen);
+        LyricsView?.SetAmbientImmersionMode(isFullScreenAmbient || _isAmbientLockMode);
         float targetOpacity = visible ? 1.0f : 0.0f;
         // Hide TitleBarGrid, PlayerCard, AND top-right LyricsShareFloatBtn together after 2.4s idle
         foreach (UIElement? el in new UIElement?[] { TitleBarGrid, PlayerCard, _lyricsShareFloatBtn })
@@ -4191,12 +4208,39 @@ public sealed partial class MainWindow : Window
         string safeArtist = string.IsNullOrWhiteSpace(_currentTrackArtist) ? "准备就绪" : _currentTrackArtist;
         string activeLyric = LyricsView?.GetActiveLineText() ?? "";
 
-        if (_islandCompactTrackText != null) _islandCompactTrackText.Text = $"{safeTitle} · {safeArtist}";
+        string compactText = !string.IsNullOrWhiteSpace(activeLyric)
+            ? activeLyric.Trim()
+            : $"{safeTitle} · {safeArtist}";
+        if (_islandCompactTrackText != null && !string.Equals(compactText, _lastInAppCompactLyric, StringComparison.Ordinal))
+        {
+            bool shouldAnim = !string.IsNullOrEmpty(_lastInAppCompactLyric) && _inAppIslandCapsule.Visibility == Visibility.Visible;
+            _lastInAppCompactLyric = compactText;
+            _islandCompactTrackText.Text = compactText;
+            if (shouldAnim)
+            {
+                AnimateInAppIslandLyricSpring(_islandCompactTrackText, 13f, 0.94f, isEntering: true);
+            }
+        }
         if (_islandExpandedTitle != null) _islandExpandedTitle.Text = safeTitle;
         if (_islandExpandedArtist != null) _islandExpandedArtist.Text = safeArtist;
         if (_islandExpandedLyricText != null)
         {
-            _islandExpandedLyricText.Text = string.IsNullOrWhiteSpace(activeLyric) ? "♪ 沉浸音乐时刻" : activeLyric;
+            string nextExp = string.IsNullOrWhiteSpace(activeLyric) ? "♪ 沉浸音乐时刻" : activeLyric.Trim();
+            if (!string.Equals(nextExp, _lastInAppExpandedLyric, StringComparison.Ordinal))
+            {
+                string prevExp = _lastInAppExpandedLyric;
+                _lastInAppExpandedLyric = nextExp;
+                _islandExpandedLyricText.Text = nextExp;
+                if (!string.IsNullOrEmpty(prevExp) && _inAppIslandCapsule.Visibility == Visibility.Visible)
+                {
+                    if (_islandExpandedPrevLyricText != null)
+                    {
+                        _islandExpandedPrevLyricText.Text = prevExp;
+                        AnimateInAppIslandLyricSpring(_islandExpandedPrevLyricText, -14f, 0.91f, isEntering: false);
+                    }
+                    AnimateInAppIslandLyricSpring(_islandExpandedLyricText, 16f, 0.89f, isEntering: true);
+                }
+            }
         }
         if (TrackThumbImage?.Source != null)
         {
@@ -4212,6 +4256,77 @@ public sealed partial class MainWindow : Window
         {
             _btnInAppIslandPlay.Content = _isPlaying ? "\uE769" : "\uE768";
         }
+    }
+
+    private static void AnimateInAppIslandLyricSpring(TextBlock target, float travelY, float scaleVal, bool isEntering)
+    {
+        try
+        {
+            var vis = ElementCompositionPreview.GetElementVisual(target);
+            var comp = vis.Compositor;
+            float w = (float)(target.ActualWidth > 4 ? target.ActualWidth : 180.0);
+            float h = (float)(target.ActualHeight > 4 ? target.ActualHeight : 20.0);
+            vis.CenterPoint = new System.Numerics.Vector3(w * 0.5f, h * 0.5f, 0f);
+            var linear = comp.CreateLinearEasingFunction();
+            var smooth = comp.CreateCubicBezierEasingFunction(new System.Numerics.Vector2(0.18f, 1.0f), new System.Numerics.Vector2(0.30f, 1.0f));
+
+            if (isEntering)
+            {
+                vis.Properties.InsertVector3("Translation", new System.Numerics.Vector3(0f, travelY, 0f));
+                var spring = new AtriumSpring(Response: 0.38f, Damping: 0.64f);
+                var kfY = comp.CreateScalarKeyFrameAnimation();
+                kfY.Duration = TimeSpan.FromMilliseconds(460);
+                var kfS = comp.CreateVector3KeyFrameAnimation();
+                kfS.Duration = TimeSpan.FromMilliseconds(460);
+
+                float y = travelY, vy = 0f, s = scaleVal, vs = 0f;
+                kfY.InsertKeyFrame(0f, y, linear);
+                kfS.InsertKeyFrame(0f, new System.Numerics.Vector3(s, s, 1f), linear);
+                for (int i = 1; i <= 12; i++)
+                {
+                    spring.Step(ref y, ref vy, 0f, 0.46f / 12f);
+                    spring.Step(ref s, ref vs, 1.0f, 0.46f / 12f);
+                    float t = i / 12f;
+                    kfY.InsertKeyFrame(t, y, smooth);
+                    kfS.InsertKeyFrame(t, new System.Numerics.Vector3(s, s, 1f), smooth);
+                }
+                kfY.InsertKeyFrame(1f, 0f, linear);
+                kfS.InsertKeyFrame(1f, System.Numerics.Vector3.One, linear);
+
+                var kfOp = comp.CreateScalarKeyFrameAnimation();
+                kfOp.Duration = TimeSpan.FromMilliseconds(240);
+                kfOp.InsertKeyFrame(0f, 0.08f, linear);
+                kfOp.InsertKeyFrame(1f, 1.0f, smooth);
+
+                vis.StartAnimation("Translation.Y", kfY);
+                vis.StartAnimation("Scale", kfS);
+                vis.StartAnimation("Opacity", kfOp);
+            }
+            else
+            {
+                target.Opacity = 1.0;
+                vis.Properties.InsertVector3("Translation", System.Numerics.Vector3.Zero);
+                var kfY = comp.CreateScalarKeyFrameAnimation();
+                kfY.Duration = TimeSpan.FromMilliseconds(310);
+                kfY.InsertKeyFrame(0f, 0f, linear);
+                kfY.InsertKeyFrame(1f, travelY, smooth);
+
+                var kfS = comp.CreateVector3KeyFrameAnimation();
+                kfS.Duration = TimeSpan.FromMilliseconds(310);
+                kfS.InsertKeyFrame(0f, System.Numerics.Vector3.One, linear);
+                kfS.InsertKeyFrame(1f, new System.Numerics.Vector3(scaleVal, scaleVal, 1f), smooth);
+
+                var kfOp = comp.CreateScalarKeyFrameAnimation();
+                kfOp.Duration = TimeSpan.FromMilliseconds(270);
+                kfOp.InsertKeyFrame(0f, 0.88f, linear);
+                kfOp.InsertKeyFrame(1f, 0.0f, smooth);
+
+                vis.StartAnimation("Translation.Y", kfY);
+                vis.StartAnimation("Scale", kfS);
+                vis.StartAnimation("Opacity", kfOp);
+            }
+        }
+        catch { }
     }
 
     private void StepInAppIslandAnimation(float dt)

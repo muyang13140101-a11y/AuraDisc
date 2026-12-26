@@ -287,10 +287,15 @@ pub struct L3Scene {
     mesh_cass_shell_rear: GpuMesh,
     mesh_cass_shell_front: GpuMesh,
     mesh_cass_cream_accents: GpuMesh,
+    mesh_cass_front_dark: GpuMesh,
+    mesh_cass_front_screws: GpuMesh,
+    mesh_cass_front_pips: GpuMesh,
     mesh_cass_cover_front: GpuMesh,
     mesh_cass_back_card: GpuMesh,
     mesh_cass_flange: GpuMesh,
     mesh_cass_hub: GpuMesh,
+    mesh_cass_reel_dark: GpuMesh,
+    mesh_cass_reel_pilot: GpuMesh,
     mesh_cass_clamp: GpuMesh,
     mesh_cass_pack_l: GpuMesh,
     mesh_cass_pack_r: GpuMesh,
@@ -894,10 +899,15 @@ impl L3Scene {
             mesh_cass_shell_rear: GpuMesh::from_data(&gpu.device, "cass-shell-rear", &cass.shell_rear_crystal),
             mesh_cass_shell_front: GpuMesh::from_data(&gpu.device, "cass-shell-front", &cass.shell_front_crystal),
             mesh_cass_cream_accents: GpuMesh::from_data(&gpu.device, "cass-cream-accents", &cass.cream_accents),
+            mesh_cass_front_dark: GpuMesh::from_data(&gpu.device, "cass-front-dark", &cass.front_dark_recesses),
+            mesh_cass_front_screws: GpuMesh::from_data(&gpu.device, "cass-front-screws", &cass.front_screws_chrome),
+            mesh_cass_front_pips: GpuMesh::from_data(&gpu.device, "cass-front-pips", &cass.front_accent_pips),
             mesh_cass_cover_front: GpuMesh::from_data(&gpu.device, "cass-cover-front", &cass.cover_square_front),
             mesh_cass_back_card: GpuMesh::from_data(&gpu.device, "cass-back-card", &cass.back_masked_cover),
             mesh_cass_flange: GpuMesh::from_data(&gpu.device, "cass-flange", &cass.reel_metallic_flange),
             mesh_cass_hub: GpuMesh::from_data(&gpu.device, "cass-hub", &cass.reel_splined_hub),
+            mesh_cass_reel_dark: GpuMesh::from_data(&gpu.device, "cass-reel-dark", &cass.reel_dark_core),
+            mesh_cass_reel_pilot: GpuMesh::from_data(&gpu.device, "cass-reel-pilot", &cass.reel_pilot_chrome),
             mesh_cass_clamp: GpuMesh::from_data(&gpu.device, "cass-clamp", &cass.reel_clamp_accent),
             mesh_cass_pack_l: GpuMesh::from_data(&gpu.device, "cass-pack-l", &cass.tape_pack_left),
             mesh_cass_pack_r: GpuMesh::from_data(&gpu.device, "cass-pack-r", &cass.tape_pack_right),
@@ -1999,114 +2009,101 @@ impl L3Scene {
             }
             CarrierMode::Cassette => {
                 // =========================================================================
-                // Dynamic Cover-Colored Opaque Anodized Metallic Compact Cassette
-                // - Opaque brushed anodized metallic shell dynamically tinted from album cover
-                // - Dual front cover panels with circular hollow windows revealing spinning gears
-                // - Blue metallic structural accents (hub bezels, capstan rings, counter grille)
-                // - Expanded full-width rear album cover & meshed internal idler gears
+                // High-Craft IEC-60094-1 Sealed Cover-Adaptive Compact Cassette
+                // - Cover-adaptive matte bead-blasted polymer / satin anodized shell (Mode 11, zero horizontal stripes!)
+                // - Locked twin 38x38 mm front 1:1 covers with compact R=3.85 mm bores & deep dark spindle sockets
+                // - Raised bottom trapezoid bulkhead, 4 sealed bores, 5-tick nameplate, 5 countersunk Phillips screws
+                // - Recessed top Side-A header channel with geometric relief & cover-accent micro-pips
                 // =========================================================================
-                let cc = self.palette.cassette_crystal;
+                let cs = self.palette.cassette_shell;
+                let ct = self.palette.cassette_trim;
                 let ca = self.palette.cassette_accent;
-                let cp = self.palette.primary;
 
-                let (shell_col, shell_rough, shell_metal, shell_irid, reel_col, clamp_col) = match self.cassette_style % 5 {
-                    0 => (
-                        // Style 0 (Default): Dynamic Cover-Extracted Anodized Satin Alloy!
-                        [
-                            (cc[0] * 0.72 + cp[0] * 0.20 + 0.10).clamp(0.18, 0.94),
-                            (cc[1] * 0.72 + cp[1] * 0.20 + 0.10).clamp(0.18, 0.94),
-                            (cc[2] * 0.72 + cp[2] * 0.20 + 0.12).clamp(0.20, 0.96),
-                            1.0,
-                        ],
-                        0.21,
-                        0.88,
-                        0.0,
-                        [ca[0], ca[1], ca[2], 1.0],
-                        [cc[0], cc[1], cc[2], 1.0],
-                    ),
-                    1 => (
-                        // Style 1: Warm Champagne-Bronze Cover-Harmonized Anodized Metal!
-                        [
-                            (cc[0] * 0.48 + 0.44).clamp(0.32, 0.96),
-                            (cc[1] * 0.46 + 0.28).clamp(0.22, 0.80),
-                            (cc[2] * 0.36 + 0.14).clamp(0.12, 0.62),
-                            1.0,
-                        ],
-                        0.20,
-                        0.90,
-                        0.0,
-                        [0.94, 0.80, 0.54, 1.0],
-                        [0.95, 0.34, 0.18, 1.0],
-                    ),
-                    2 => (
-                        // Style 2: Brushed Titanium-Silver Kissed by Cover Hue!
-                        [
-                            (cc[0] * 0.36 + 0.54).clamp(0.45, 0.95),
-                            (cc[1] * 0.36 + 0.56).clamp(0.46, 0.96),
-                            (cc[2] * 0.36 + 0.60).clamp(0.48, 0.98),
-                            1.0,
-                        ],
-                        0.18,
-                        0.92,
-                        0.0,
-                        [0.90, 0.93, 0.97, 1.0],
-                        [cc[0], cc[1], cc[2], 1.0],
-                    ),
-                    3 => (
-                        // Style 3: Deep Gunmetal Anodized Cover-Alloy + 24K Gold Open-Reels!
-                        [
-                            (cc[0] * 0.52 + 0.12).clamp(0.14, 0.64),
-                            (cc[1] * 0.52 + 0.12).clamp(0.14, 0.64),
-                            (cc[2] * 0.52 + 0.15).clamp(0.16, 0.68),
-                            1.0,
-                        ],
-                        0.23,
-                        0.86,
-                        0.0,
-                        [0.94, 0.78, 0.40, 1.0],
-                        [0.92, 0.72, 0.28, 1.0],
-                    ),
-                    _ => (
-                        // Style 4: Iridescent Anodized Cover-Alloy!
-                        [
-                            (cc[0] * 0.70 + 0.20).clamp(0.24, 0.96),
-                            (cc[1] * 0.70 + 0.18).clamp(0.22, 0.94),
-                            (cc[2] * 0.70 + 0.24).clamp(0.26, 0.98),
-                            1.0,
-                        ],
-                        0.19,
-                        0.90,
-                        0.18,
-                        [ca[0], ca[1], ca[2], 1.0],
-                        [cc[0], cc[1], cc[2], 1.0],
-                    ),
-                };
+                let (shell_col, shell_rough, shell_metal, trim_col, trim_rough, trim_metal, reel_col, pip_col) =
+                    match self.cassette_style % 5 {
+                        0 => (
+                            // Style 0 (Default): Cover-Adaptive Signature Matte Bead-Blasted Studio Polymer!
+                            [cs[0], cs[1], cs[2], 1.0],
+                            0.46,
+                            0.10,
+                            [ct[0], ct[1], ct[2], 1.0],
+                            0.28,
+                            0.58,
+                            [ct[0], ct[1], ct[2], 1.0],
+                            [ca[0], ca[1], ca[2], 1.0],
+                        ),
+                        1 => (
+                            // Style 1: Cover-Adaptive Fine Bead-Blasted Anodized Aluminum (stripe-free Mode 11)!
+                            [
+                                (cs[0] * 0.88 + 0.08).clamp(0.14, 0.88),
+                                (cs[1] * 0.88 + 0.08).clamp(0.14, 0.88),
+                                (cs[2] * 0.88 + 0.09).clamp(0.15, 0.90),
+                                1.0,
+                            ],
+                            0.32,
+                            0.72,
+                            [ct[0], ct[1], ct[2], 1.0],
+                            0.24,
+                            0.82,
+                            [ct[0], ct[1], ct[2], 1.0],
+                            [ca[0], ca[1], ca[2], 1.0],
+                        ),
+                        2 => (
+                            // Style 2: Stealth Studio Obsidian Matte (TDK MA-XG / Sony Metal Master) + Cover Micro-Accent!
+                            [0.135, 0.140, 0.152, 1.0],
+                            0.48,
+                            0.12,
+                            [0.78, 0.80, 0.84, 1.0],
+                            0.25,
+                            0.76,
+                            [0.86, 0.74, 0.44, 1.0],
+                            [ca[0], ca[1], ca[2], 1.0],
+                        ),
+                        3 => (
+                            // Style 3: Warm Ceramic Fog-Ivory (Braun / Dieter Rams Studio Edition) + Dark Graphite Trim!
+                            [0.81, 0.80, 0.77, 1.0],
+                            0.44,
+                            0.08,
+                            [0.21, 0.22, 0.25, 1.0],
+                            0.30,
+                            0.48,
+                            [0.32, 0.34, 0.38, 1.0],
+                            [ca[0], ca[1], ca[2], 1.0],
+                        ),
+                        _ => (
+                            // Style 4: Machined Titanium-Silver Audiophile Alloy + Deep Gunmetal Trim!
+                            [0.68, 0.70, 0.74, 1.0],
+                            0.30,
+                            0.76,
+                            [0.20, 0.22, 0.26, 1.0],
+                            0.26,
+                            0.68,
+                            [0.86, 0.89, 0.94, 1.0],
+                            [ca[0], ca[1], ca[2], 1.0],
+                        ),
+                    };
 
                 let skeleton_col = [
-                    (0.56 + cc[0] * 0.22).clamp(0.42, 0.84),
-                    (0.58 + cc[1] * 0.22).clamp(0.44, 0.86),
-                    (0.62 + cc[2] * 0.22).clamp(0.48, 0.90),
+                    (0.46 + cs[0] * 0.28).clamp(0.34, 0.80),
+                    (0.48 + cs[1] * 0.28).clamp(0.36, 0.82),
+                    (0.50 + cs[2] * 0.28).clamp(0.38, 0.85),
                     1.0,
                 ];
                 let fastener_col = [
-                    (shell_col[0] * 0.68 + 0.14).clamp(0.16, 0.86),
-                    (shell_col[1] * 0.68 + 0.14).clamp(0.16, 0.86),
-                    (shell_col[2] * 0.68 + 0.16).clamp(0.18, 0.88),
+                    (shell_col[0] * 0.72 + 0.10).clamp(0.16, 0.84),
+                    (shell_col[1] * 0.72 + 0.10).clamp(0.16, 0.84),
+                    (shell_col[2] * 0.72 + 0.12).clamp(0.18, 0.86),
                     1.0,
                 ];
-                // Fixed warm creamy-white (`#F5F0E6`) for single center bore rings & lower-middle capstan/grille accents
-                let cream_accent_col = [0.961, 0.941, 0.902, 1.0];
-                let gear_alloy_col = [
-                    (0.76 + ca[0] * 0.18).clamp(0.65, 0.96),
-                    (0.80 + ca[1] * 0.16).clamp(0.68, 0.96),
-                    (0.84 + ca[2] * 0.14).clamp(0.72, 0.98),
-                    1.0,
-                ];
-                let dark_internal = [0.08, 0.085, 0.098, 1.0];
-                let mirror_chrome = [0.91, 0.93, 0.97, 1.0];
+                let gear_alloy_col = [0.78, 0.80, 0.84, 1.0];
+                let dark_internal = [0.065, 0.070, 0.080, 1.0];
+                let dark_recess_col = [0.060, 0.064, 0.074, 1.0];
+                let mirror_chrome = [0.89, 0.91, 0.95, 1.0];
+                let brushed_screw_steel = [0.85, 0.87, 0.91, 1.0];
+                let spline_alloy_col = [0.82, 0.84, 0.88, 1.0];
                 let copper_col = [0.90, 0.54, 0.28, 1.0];
                 let pad_felt = [0.76, 0.70, 0.62, 1.0];
-                let hub_ivory = [0.94, 0.94, 0.95, 1.0];
+                let roller_pom = [0.88, 0.88, 0.90, 1.0];
                 let ferric_tape = [0.075, 0.045, 0.032, 1.0];
 
                 let explode_z = self.cassette_open.value.clamp(0.0, 1.15) * 0.22;
@@ -2125,15 +2122,15 @@ impl L3Scene {
                 let tape_uv_scroll = linear_mm / 20.0;
 
                 // 1. All-Internal Skeleton, Harmonized Fastener Pillars, Copper Spring, Felt Pad & Zero-Slip Tape Path
-                draws.push((&self.mesh_cass_skeleton, make_u(root_rot, skeleton_col, [0.22, 0.86, 0.0, 1.0], [0.0, self.time_secs, 0.0, 7.0]), false));
-                draws.push((&self.mesh_cass_fasteners, make_u(root_rot, fastener_col, [0.24, 0.65, 0.0, 1.0], [0.0, self.time_secs, 0.0, 0.0]), false));
-                draws.push((&self.mesh_cass_dark, make_u(root_rot, dark_internal, [0.46, 0.22, 0.0, 1.0], [0.0, self.time_secs, 0.0, 0.0]), false));
-                draws.push((&self.mesh_cass_pins_chrome, make_u(root_rot, mirror_chrome, [0.11, 0.96, 0.0, 1.0], [0.0, self.time_secs, 0.0, 0.0]), false));
-                draws.push((&self.mesh_cass_copper, make_u(root_rot, copper_col, [0.18, 0.92, 0.0, 1.0], [0.0, self.time_secs, 0.0, 0.0]), false));
+                draws.push((&self.mesh_cass_skeleton, make_u(root_rot, skeleton_col, [0.34, 0.65, 0.0, 1.0], [0.0, self.time_secs, 0.0, 11.0]), false));
+                draws.push((&self.mesh_cass_fasteners, make_u(root_rot, fastener_col, [0.30, 0.55, 0.0, 1.0], [0.0, self.time_secs, 0.0, 11.0]), false));
+                draws.push((&self.mesh_cass_dark, make_u(root_rot, dark_internal, [0.52, 0.16, 0.0, 1.0], [0.0, self.time_secs, 0.0, 0.0]), false));
+                draws.push((&self.mesh_cass_pins_chrome, make_u(root_rot, mirror_chrome, [0.14, 0.94, 0.0, 1.0], [0.0, self.time_secs, 0.0, 0.0]), false));
+                draws.push((&self.mesh_cass_copper, make_u(root_rot, copper_col, [0.20, 0.90, 0.0, 1.0], [0.0, self.time_secs, 0.0, 0.0]), false));
                 draws.push((&self.mesh_cass_felt, make_u(root_rot, pad_felt, [0.88, 0.02, 0.0, 1.0], [0.0, self.time_secs, 0.0, 3.0]), false));
                 draws.push((&self.mesh_cass_tape_path, make_u(root_rot, ferric_tape, [0.20, 0.34, 0.0, 1.0], [0.0, tape_uv_scroll, 0.0, 9.0]), false));
 
-                // 2. Zero-Slip Differential CCW Spools, Corner Guide Rollers & Meshed Internal Idler Gears
+                // 2. Zero-Slip Differential CCW Spools, Dark Spindle Socket Cores, Pilot Collars, Rollers & Idler Gears
                 let reel_l_m = root_rot
                     * Mat4::from_translation(CASSETTE_LEFT_REEL)
                     * Mat4::from_rotation_z(theta_left);
@@ -2158,24 +2155,31 @@ impl L3Scene {
 
                 draws.push((&self.mesh_cass_pack_l, make_u(reel_l_m, ferric_tape, [0.19, 0.32, 0.0, 1.0], [0.0, tape_uv_scroll, 0.0, 9.0]), false));
                 draws.push((&self.mesh_cass_pack_r, make_u(reel_r_m, ferric_tape, [0.19, 0.32, 0.0, 1.0], [0.0, tape_uv_scroll, 0.0, 9.0]), false));
-                draws.push((&self.mesh_cass_hub, make_u(reel_l_m, hub_ivory, [0.26, 0.06, 0.0, 1.0], [0.0, self.time_secs, 0.0, 0.0]), false));
-                draws.push((&self.mesh_cass_hub, make_u(reel_r_m, hub_ivory, [0.26, 0.06, 0.0, 1.0], [0.0, self.time_secs, 0.0, 0.0]), false));
-                draws.push((&self.mesh_cass_clamp, make_u(reel_l_m, clamp_col, [0.22, 0.30, 0.0, 1.0], [0.0, self.time_secs, 0.0, 0.0]), false));
-                draws.push((&self.mesh_cass_clamp, make_u(reel_r_m, clamp_col, [0.22, 0.30, 0.0, 1.0], [0.0, self.time_secs, 0.0, 0.0]), false));
-                draws.push((&self.mesh_cass_flange, make_u(reel_l_m, reel_col, [0.15, 0.94, 0.0, 1.0], [0.0, self.time_secs, 0.0, 8.0]), false));
-                draws.push((&self.mesh_cass_flange, make_u(reel_r_m, reel_col, [0.15, 0.94, 0.0, 1.0], [0.0, self.time_secs, 0.0, 8.0]), false));
-                draws.push((&self.mesh_cass_roller, make_u(roller_l_m, hub_ivory, [0.25, 0.05, 0.0, 1.0], [0.0, self.time_secs, 0.0, 0.0]), false));
-                draws.push((&self.mesh_cass_roller, make_u(roller_r_m, hub_ivory, [0.25, 0.05, 0.0, 1.0], [0.0, self.time_secs, 0.0, 0.0]), false));
-                draws.push((&self.mesh_cass_idler_side, make_u(idler_l_m, gear_alloy_col, [0.16, 0.92, 0.0, 1.0], [0.0, self.time_secs, 0.0, 7.0]), false));
-                draws.push((&self.mesh_cass_idler_side, make_u(idler_r_m, gear_alloy_col, [0.16, 0.92, 0.0, 1.0], [0.0, self.time_secs, 0.0, 7.0]), false));
-                draws.push((&self.mesh_cass_idler_center, make_u(idler_c_m, gear_alloy_col, [0.16, 0.92, 0.0, 1.0], [0.0, self.time_secs, 0.0, 7.0]), false));
+                draws.push((&self.mesh_cass_reel_dark, make_u(reel_l_m, dark_recess_col, [0.68, 0.08, 0.0, 1.0], [0.0, self.time_secs, 0.0, 11.0]), false));
+                draws.push((&self.mesh_cass_reel_dark, make_u(reel_r_m, dark_recess_col, [0.68, 0.08, 0.0, 1.0], [0.0, self.time_secs, 0.0, 11.0]), false));
+                draws.push((&self.mesh_cass_reel_pilot, make_u(reel_l_m, brushed_screw_steel, [0.18, 0.90, 0.0, 1.0], [0.0, self.time_secs, 0.0, 11.0]), false));
+                draws.push((&self.mesh_cass_reel_pilot, make_u(reel_r_m, brushed_screw_steel, [0.18, 0.90, 0.0, 1.0], [0.0, self.time_secs, 0.0, 11.0]), false));
+                draws.push((&self.mesh_cass_hub, make_u(reel_l_m, spline_alloy_col, [0.30, 0.56, 0.0, 1.0], [0.0, self.time_secs, 0.0, 11.0]), false));
+                draws.push((&self.mesh_cass_hub, make_u(reel_r_m, spline_alloy_col, [0.30, 0.56, 0.0, 1.0], [0.0, self.time_secs, 0.0, 11.0]), false));
+                draws.push((&self.mesh_cass_clamp, make_u(reel_l_m, pip_col, [0.28, 0.24, 0.0, 1.0], [0.0, self.time_secs, 0.0, 11.0]), false));
+                draws.push((&self.mesh_cass_clamp, make_u(reel_r_m, pip_col, [0.28, 0.24, 0.0, 1.0], [0.0, self.time_secs, 0.0, 11.0]), false));
+                draws.push((&self.mesh_cass_flange, make_u(reel_l_m, reel_col, [0.18, 0.90, 0.0, 1.0], [0.0, self.time_secs, 0.0, 8.0]), false));
+                draws.push((&self.mesh_cass_flange, make_u(reel_r_m, reel_col, [0.18, 0.90, 0.0, 1.0], [0.0, self.time_secs, 0.0, 8.0]), false));
+                draws.push((&self.mesh_cass_roller, make_u(roller_l_m, roller_pom, [0.30, 0.06, 0.0, 1.0], [0.0, self.time_secs, 0.0, 11.0]), false));
+                draws.push((&self.mesh_cass_roller, make_u(roller_r_m, roller_pom, [0.30, 0.06, 0.0, 1.0], [0.0, self.time_secs, 0.0, 11.0]), false));
+                draws.push((&self.mesh_cass_idler_side, make_u(idler_l_m, gear_alloy_col, [0.22, 0.86, 0.0, 1.0], [0.0, self.time_secs, 0.0, 11.0]), false));
+                draws.push((&self.mesh_cass_idler_side, make_u(idler_r_m, gear_alloy_col, [0.22, 0.86, 0.0, 1.0], [0.0, self.time_secs, 0.0, 11.0]), false));
+                draws.push((&self.mesh_cass_idler_center, make_u(idler_c_m, gear_alloy_col, [0.22, 0.86, 0.0, 1.0], [0.0, self.time_secs, 0.0, 11.0]), false));
 
-                // 3. Opaque Dynamic Cover-Colored Anodized Metallic Rear & Front Shell Halves + Fixed Creamy-White Structural Accents
-                draws.push((&self.mesh_cass_shell_rear, make_u(root_rot, shell_col, [shell_rough, shell_metal, shell_irid, 1.0], [0.0, self.time_secs, 0.0, 7.0]), false));
-                draws.push((&self.mesh_cass_shell_front, make_u(front_m, shell_col, [shell_rough, shell_metal, shell_irid, 1.0], [0.0, self.time_secs, 0.0, 7.0]), false));
-                draws.push((&self.mesh_cass_cream_accents, make_u(front_m, cream_accent_col, [0.26, 0.08, 0.0, 1.0], [0.0, self.time_secs, 0.0, 0.0]), false));
+                // 3. Stripe-Free Sealed Rear & Front Shell Halves (`Mode 11`) + Multi-Layer Precision Exterior Hardware
+                draws.push((&self.mesh_cass_shell_rear, make_u(root_rot, shell_col, [shell_rough, shell_metal, 0.0, 1.0], [0.0, self.time_secs, 0.0, 11.0]), false));
+                draws.push((&self.mesh_cass_shell_front, make_u(front_m, shell_col, [shell_rough, shell_metal, 0.0, 1.0], [0.0, self.time_secs, 0.0, 11.0]), false));
+                draws.push((&self.mesh_cass_front_dark, make_u(front_m, dark_recess_col, [0.64, 0.08, 0.0, 1.0], [0.0, self.time_secs, 0.0, 11.0]), false));
+                draws.push((&self.mesh_cass_cream_accents, make_u(front_m, trim_col, [trim_rough, trim_metal, 0.0, 1.0], [0.0, self.time_secs, 0.0, 11.0]), false));
+                draws.push((&self.mesh_cass_front_screws, make_u(front_m, brushed_screw_steel, [0.20, 0.90, 0.0, 1.0], [0.0, self.time_secs, 0.0, 11.0]), false));
+                draws.push((&self.mesh_cass_front_pips, make_u(front_m, pip_col, [0.30, 0.16, 0.0, 1.0], [0.0, self.time_secs, 0.0, 11.0]), false));
 
-                // 4. Side-B Expanded Ultra-HD SDF-Masked Back Cover (`Mode 12`) & Side-A Twin Front Cover Panels with Hollow Gear Windows
+                // 4. Side-B Expanded Ultra-HD SDF-Masked Back Cover (`Mode 12`) & Side-A Locked Twin Front Cover Panels
                 draws.push((&self.mesh_cass_back_card, make_u(root_rot, [1.0, 1.0, 1.0, 1.0], [0.16, 0.04, 0.0, 1.0], [1.0, self.time_secs, 0.0, 12.0]), false));
                 draws.push((&self.mesh_cass_cover_front, make_u(front_cov_m, [1.0, 1.0, 1.0, 1.0], [0.18, 0.04, 0.0, 1.0], [1.0, self.time_secs, 0.0, 0.0]), false));
             }

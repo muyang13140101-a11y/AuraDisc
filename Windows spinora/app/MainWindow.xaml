@@ -529,11 +529,20 @@
                         </StackPanel>
                     </Grid>
 
-                    <TextBlock x:Name="IslandExpandedLyricText" Grid.Row="1"
-                               Text="♪ 沉浸音乐时刻"
-                               FontSize="12.5" FontWeight="SemiBold" Foreground="#F0FFFFFF"
-                               HorizontalAlignment="Center" VerticalAlignment="Center"
-                               TextTrimming="CharacterEllipsis"/>
+                    <Grid Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Stretch" Height="28">
+                        <TextBlock x:Name="IslandExpandedPrevLyricText"
+                                   Text=""
+                                   Opacity="0"
+                                   IsHitTestVisible="False"
+                                   FontSize="12.5" FontWeight="SemiBold" Foreground="#C4FFFFFF"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis"/>
+                        <TextBlock x:Name="IslandExpandedLyricText"
+                                   Text="♪ 沉浸音乐时刻"
+                                   FontSize="13" FontWeight="Bold" Foreground="#FAFFFFFF"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis"/>
+                    </Grid>
 
                     <Grid Grid.Row="2" VerticalAlignment="Bottom">
                         <ProgressBar x:Name="IslandExpandedProgress" Minimum="0" Maximum="100" Value="0" Height="3" VerticalAlignment="Center" Margin="0,0,118,0"/>

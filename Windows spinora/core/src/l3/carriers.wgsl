@@ -57,6 +57,34 @@ fn spectral_rainbow(phase: f32) -> vec3<f32> {
     return vec3<f32>(r, g, b);
 }
 
+// Non-periodic isotropic 3D hash noise for fine bead-blasted / satin injection-molded polymer grain (ZERO stripes!)
+fn hash31(p: vec3<f32>) -> f32 {
+    var p3 = fract(p * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+fn isotropic_micro_grain(p: vec3<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let n000 = hash31(i + vec3<f32>(0.0, 0.0, 0.0));
+    let n100 = hash31(i + vec3<f32>(1.0, 0.0, 0.0));
+    let n010 = hash31(i + vec3<f32>(0.0, 1.0, 0.0));
+    let n110 = hash31(i + vec3<f32>(1.0, 1.0, 0.0));
+    let n001 = hash31(i + vec3<f32>(0.0, 0.0, 1.0));
+    let n101 = hash31(i + vec3<f32>(1.0, 0.0, 1.0));
+    let n011 = hash31(i + vec3<f32>(0.0, 1.0, 1.0));
+    let n111 = hash31(i + vec3<f32>(1.0, 1.0, 1.0));
+    let nx00 = mix(n000, n100, u.x);
+    let nx10 = mix(n010, n110, u.x);
+    let nx01 = mix(n001, n101, u.x);
+    let nx11 = mix(n011, n111, u.x);
+    let nxy0 = mix(nx00, nx10, u.y);
+    let nxy1 = mix(nx01, nx11, u.y);
+    return mix(nxy0, nxy1, u.z);
+}
+
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     var n = normalize(in.world_normal);
@@ -227,11 +255,17 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         albedo = clamp(albedo * (1.0 + longitudinal + pack_wind), vec3<f32>(0.01), vec3<f32>(0.48));
         groove_spec = 0.88 + 0.48 * (0.5 + 0.5 * sin(d_uv * 6.283185));
     } else if (detail_mode >= 10.5 && detail_mode < 11.5) {
-        // Mode 11: Industrial Micro-Ribbed Matte Studio Cassette Polymer (Image 2 texture!)
-        let rib = sin(in.local_pos.y * 780.0) * 0.5 + 0.5;
-        let grain = sin(in.local_pos.x * 520.0) * sin(in.local_pos.y * 520.0) * 0.025;
-        albedo = albedo * mix(0.86, 1.12, rib) + vec3<f32>(grain);
-        roughness = clamp(roughness + (1.0 - rib) * 0.08, 0.14, 0.82);
+        // Mode 11: Stripe-Free Micro-Bead-Blasted Matte Polymer / Satin Anodized Cassette Shell
+        // Uses derivative-filtered 3D isotropic micro-grain (fades cleanly at distance, zero horizontal banding!)
+        let gp = in.local_pos * 340.0;
+        let fw = length(fwidth(gp));
+        let grain_atten = 1.0 - smoothstep(0.35, 1.35, fw);
+        let g1 = isotropic_micro_grain(gp) - 0.5;
+        let g2 = isotropic_micro_grain(gp * 2.17 + vec3<f32>(17.3, 9.1, 5.7)) - 0.5;
+        let fine_stipple = (g1 * 0.68 + g2 * 0.32) * grain_atten;
+
+        albedo = clamp(albedo * (1.0 + fine_stipple * 0.028), vec3<f32>(0.0), vec3<f32>(1.0));
+        roughness = clamp(roughness + fine_stipple * 0.045, 0.16, 0.86);
     }
 
     // Vinyl / 78-RPM Shellac concentric groove micro-specular modulation
@@ -276,15 +310,24 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let spec2 = pow(ndoth2, shininess * 0.75) * spec_norm * 0.48 * groove_spec;
     let spec3 = pow(ndoth3, shininess * 0.65) * spec_norm * 0.36;
 
-    // Studio sky/horizon/ground reflection
+    // Studio sky/horizon/ground reflection (neutral color-accurate softbox for Mode 11 Cassette!)
     let r_dir = reflect(-v, n);
     let sky_t = clamp(r_dir.y * 0.5 + 0.5, 0.0, 1.0);
     let horizon = exp(-abs(r_dir.y) * 5.5);
-    let studio_env = mix(vec3<f32>(0.14, 0.11, 0.09), vec3<f32>(1.02, 0.96, 0.88), sky_t)
+    var studio_env = mix(vec3<f32>(0.14, 0.11, 0.09), vec3<f32>(1.02, 0.96, 0.88), sky_t)
                    + vec3<f32>(0.42, 0.35, 0.26) * horizon;
+    if (detail_mode >= 10.5 && detail_mode < 11.5) {
+        studio_env = mix(vec3<f32>(0.17, 0.18, 0.20), vec3<f32>(0.97, 0.98, 1.00), sky_t)
+                   + vec3<f32>(0.30, 0.31, 0.34) * horizon;
+    }
     let env_weight = mix(0.06, 0.68, metallic) * (1.0 - roughness * 0.62);
 
-    let diffuse_light = 0.26 + 0.68 * ndotl1 + 0.28 * ndotl2 + 0.16 * ndotl3;
+    var diffuse_light = 0.26 + 0.68 * ndotl1 + 0.28 * ndotl2 + 0.16 * ndotl3;
+    if (detail_mode >= 10.5 && detail_mode < 11.5) {
+        // Balanced studio 3-point softbox illumination + subtle edge-chamfer catchlight
+        let rim_sheen = pow(1.0 - ndotv, 3.0) * 0.10;
+        diffuse_light = 0.30 + 0.62 * ndotl1 + 0.30 * ndotl2 + 0.18 * ndotl3 + rim_sheen;
+    }
     let diffuse = albedo * diffuse_light * (1.0 - metallic * 0.82);
     let specular = fresnel * (spec1 + spec2 * vec3<f32>(0.92, 0.95, 1.0) + spec3 * vec3<f32>(1.0, 0.92, 0.80));
     var color = diffuse + studio_env * f0 * env_weight + specular + extra_glow;

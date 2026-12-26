@@ -1,12 +1,15 @@
 using System.Diagnostics;
+using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -43,6 +46,7 @@ public sealed partial class DynamicIslandWindow : Window
     private double _spinAngle;
     private long _lastTick;
     private string _lastCompactText = "";
+    private string _lastExpandedLyricText = "";
     private double _marqueeOffsetX;
     private double _marqueePauseSecs;
     private double _marqueeEndHoldSecs;
@@ -88,6 +92,7 @@ public sealed partial class DynamicIslandWindow : Window
     private Grid? _expandedView;
     private TextBlock? _compactTrackText;
     private TextBlock? _islandLyricText;
+    private TextBlock? _islandLyricPrevText;
     private RotateTransform? _miniCoverRotate;
     private ImageBrush? _compactMiniBrush;
     private GradientStop? _islandStop1;
@@ -195,6 +200,23 @@ public sealed partial class DynamicIslandWindow : Window
             _expandedView = root.FindName("ExpandedView") as Grid;
             _compactTrackText = root.FindName("CompactTrackText") as TextBlock;
             _islandLyricText = root.FindName("IslandLyricText") as TextBlock;
+            _islandLyricPrevText = root.FindName("IslandLyricPrevText") as TextBlock;
+            if (_compactTrackText != null) ElementCompositionPreview.SetIsTranslationEnabled(_compactTrackText, true);
+            if (_islandLyricText != null) ElementCompositionPreview.SetIsTranslationEnabled(_islandLyricText, true);
+            if (_islandLyricPrevText != null) ElementCompositionPreview.SetIsTranslationEnabled(_islandLyricPrevText, true);
+            if (root.FindName("IslandLyricStageHost") is Grid lyricHost)
+            {
+                lyricHost.SizeChanged += (_, sz) =>
+                {
+                    if (sz.NewSize.Width > 0 && sz.NewSize.Height > 0)
+                    {
+                        lyricHost.Clip = new RectangleGeometry
+                        {
+                            Rect = new Windows.Foundation.Rect(0, -4, sz.NewSize.Width, sz.NewSize.Height + 8),
+                        };
+                    }
+                };
+            }
             _miniCoverRotate = root.FindName("MiniCoverRotate") as RotateTransform;
             _compactMiniBrush = root.FindName("CompactMiniBrush") as ImageBrush;
             _islandStop1 = root.FindName("IslandStop1") as GradientStop;
@@ -947,16 +969,37 @@ public sealed partial class DynamicIslandWindow : Window
             : $"{safeTitle} · {safeArtist}";
         if (_compactTrackText != null && !string.Equals(compactDisplay, _lastCompactText, StringComparison.Ordinal))
         {
+            bool animateCompact = !string.IsNullOrEmpty(_lastCompactText) && _isIslandShown;
             _lastCompactText = compactDisplay;
             _compactTrackText.Text = compactDisplay;
             _marqueeOffsetX = 0.0;
-            _marqueePauseSecs = 0.45;
+            _marqueePauseSecs = 0.55;
             _marqueeEndHoldSecs = 0.0;
             if (_compactMarqueeTransform != null) _compactMarqueeTransform.X = 0.0;
+            if (animateCompact)
+            {
+                AnimateIslandTextSpringIn(_compactTrackText, startY: 14f, startScale: 0.94f);
+            }
         }
         if (_islandLyricText != null)
         {
-            _islandLyricText.Text = !string.IsNullOrWhiteSpace(activeLyric) ? activeLyric.Trim() : $"{safeTitle} · {safeArtist}";
+            string nextExpLyric = !string.IsNullOrWhiteSpace(activeLyric) ? activeLyric.Trim() : $"{safeTitle} · {safeArtist}";
+            if (!string.Equals(nextExpLyric, _lastExpandedLyricText, StringComparison.Ordinal))
+            {
+                string prevExpLyric = _lastExpandedLyricText;
+                _lastExpandedLyricText = nextExpLyric;
+                _islandLyricText.Text = nextExpLyric;
+
+                if (!string.IsNullOrEmpty(prevExpLyric) && _isIslandShown)
+                {
+                    if (_islandLyricPrevText != null)
+                    {
+                        _islandLyricPrevText.Text = prevExpLyric;
+                        AnimateIslandTextRecedeOut(_islandLyricPrevText, endY: -15f);
+                    }
+                    AnimateIslandTextSpringIn(_islandLyricText, startY: 16f, startScale: 0.89f);
+                }
+            }
         }
 
         if (thumb != null)
@@ -973,5 +1016,89 @@ public sealed partial class DynamicIslandWindow : Window
         {
             bPlay.Content = isPlaying ? "\uE769" : "\uE768";
         }
+    }
+
+    private static void AnimateIslandTextSpringIn(TextBlock target, float startY, float startScale)
+    {
+        try
+        {
+            var vis = ElementCompositionPreview.GetElementVisual(target);
+            var comp = vis.Compositor;
+            float w = (float)(target.ActualWidth > 4 ? target.ActualWidth : 180.0);
+            float h = (float)(target.ActualHeight > 4 ? target.ActualHeight : 20.0);
+            vis.CenterPoint = new Vector3(w * 0.5f, h * 0.5f, 0f);
+            vis.Properties.InsertVector3("Translation", new Vector3(0f, startY, 0f));
+
+            var linear = comp.CreateLinearEasingFunction();
+            var smooth = comp.CreateCubicBezierEasingFunction(new Vector2(0.18f, 1.0f), new Vector2(0.30f, 1.0f));
+            var spring = new AtriumSpring(Response: 0.38f, Damping: 0.64f);
+
+            var kfY = comp.CreateScalarKeyFrameAnimation();
+            kfY.Duration = TimeSpan.FromMilliseconds(460);
+            var kfS = comp.CreateVector3KeyFrameAnimation();
+            kfS.Duration = TimeSpan.FromMilliseconds(460);
+
+            float y = startY, vy = 0f;
+            float s = startScale, vs = 0f;
+            kfY.InsertKeyFrame(0f, y, linear);
+            kfS.InsertKeyFrame(0f, new Vector3(s, s, 1f), linear);
+            for (int i = 1; i <= 12; i++)
+            {
+                spring.Step(ref y, ref vy, 0f, 0.46f / 12f);
+                spring.Step(ref s, ref vs, 1.0f, 0.46f / 12f);
+                float t = i / 12f;
+                kfY.InsertKeyFrame(t, y, smooth);
+                kfS.InsertKeyFrame(t, new Vector3(s, s, 1f), smooth);
+            }
+            kfY.InsertKeyFrame(1f, 0f, linear);
+            kfS.InsertKeyFrame(1f, Vector3.One, linear);
+
+            var kfOp = comp.CreateScalarKeyFrameAnimation();
+            kfOp.Duration = TimeSpan.FromMilliseconds(240);
+            kfOp.InsertKeyFrame(0f, 0.08f, linear);
+            kfOp.InsertKeyFrame(1f, 1.0f, smooth);
+
+            vis.StartAnimation("Translation.Y", kfY);
+            vis.StartAnimation("Scale", kfS);
+            vis.StartAnimation("Opacity", kfOp);
+        }
+        catch { }
+    }
+
+    private static void AnimateIslandTextRecedeOut(TextBlock target, float endY)
+    {
+        try
+        {
+            target.Opacity = 1.0;
+            var vis = ElementCompositionPreview.GetElementVisual(target);
+            var comp = vis.Compositor;
+            float w = (float)(target.ActualWidth > 4 ? target.ActualWidth : 180.0);
+            float h = (float)(target.ActualHeight > 4 ? target.ActualHeight : 20.0);
+            vis.CenterPoint = new Vector3(w * 0.5f, h * 0.5f, 0f);
+            vis.Properties.InsertVector3("Translation", Vector3.Zero);
+
+            var linear = comp.CreateLinearEasingFunction();
+            var easeOut = comp.CreateCubicBezierEasingFunction(new Vector2(0.16f, 1.0f), new Vector2(0.30f, 1.0f));
+
+            var kfY = comp.CreateScalarKeyFrameAnimation();
+            kfY.Duration = TimeSpan.FromMilliseconds(320);
+            kfY.InsertKeyFrame(0f, 0f, linear);
+            kfY.InsertKeyFrame(1f, endY, easeOut);
+
+            var kfS = comp.CreateVector3KeyFrameAnimation();
+            kfS.Duration = TimeSpan.FromMilliseconds(320);
+            kfS.InsertKeyFrame(0f, Vector3.One, linear);
+            kfS.InsertKeyFrame(1f, new Vector3(0.91f, 0.91f, 1f), easeOut);
+
+            var kfOp = comp.CreateScalarKeyFrameAnimation();
+            kfOp.Duration = TimeSpan.FromMilliseconds(280);
+            kfOp.InsertKeyFrame(0f, 0.88f, linear);
+            kfOp.InsertKeyFrame(1f, 0.0f, easeOut);
+
+            vis.StartAnimation("Translation.Y", kfY);
+            vis.StartAnimation("Scale", kfS);
+            vis.StartAnimation("Opacity", kfOp);
+        }
+        catch { }
     }
 }
